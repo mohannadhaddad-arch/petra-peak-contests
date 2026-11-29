@@ -25,30 +25,34 @@
   <!-- CONTEST -->
   <section id="v-contest" class="view">
     <div class="card">
-      <h2>مسابقة جديدة</h2>
-      <label>مواقع ثابتة</label>
+      <h2>اختر الموقع وأرسل</h2>
       <div id="chips" class="chips"></div>
-      <label for="area">اسم المنطقة (Address)</label>
-      <input id="area" placeholder="اختر موقعاً أو اكتب اسماً">
+      <div id="miniMap" class="minimap"></div>
       <div class="row2">
-        <div><label for="coords">الإحداثيات</label><input id="coords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300"></div>
         <div><label for="radius">نصف القطر (كم)</label><input id="radius" type="number" step="0.5" min="0.5" value="2" inputmode="decimal"></div>
-      </div>
-      <div id="coordHint" class="hint"></div>
-      <div class="row2">
-        <div><label for="amount">المكافأة</label><input id="amount" value="0.75" inputmode="decimal"></div>
-        <div><label for="unit">الوحدة</label><input id="unit" value="قرش"></div>
-      </div>
-      <div class="row2">
         <div><label for="quick">مدة البقاء في القروب</label>
           <select id="quick" dir="ltr"><option>15 min</option><option>30 min</option><option>45 min</option><option selected>1 hour</option><option>2 hours</option><option>4 hours</option><option>Never</option></select></div>
-        <div><label for="nextGroup">رقم القروب القادم</label><input id="nextGroup" type="number" min="1" value="4" inputmode="numeric"></div>
       </div>
-      <label for="prefix">بادئة اسم القروب (تُحفظ في هذا الجهاز)</label>
-      <input id="prefix" dir="ltr" placeholder="مثال: Group">
-      <label for="cname">اسم المسابقة (اسم الشيت)</label>
-      <input id="cname" placeholder="يُولَّد تلقائياً">
-      <button class="btn primary block" id="create">إنشاء المسابقة</button>
+      <div class="row2">
+        <div><label for="amount">المبلغ (المكافأة)</label><input id="amount" value="0.75" inputmode="decimal"></div>
+        <div><label for="unit">الوحدة</label><input id="unit" value="قرش"></div>
+      </div>
+      <div id="coordHint" class="hint"></div>
+      <details class="adv">
+        <summary>تفاصيل إضافية (الاسم، الإحداثيات، القروب)</summary>
+        <label for="area">اسم المنطقة (Address)</label>
+        <input id="area" placeholder="يُملأ تلقائياً من الموقع المختار">
+        <div class="row2">
+          <div><label for="coords">الإحداثيات</label><input id="coords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300"></div>
+          <div><label for="nextGroup">رقم القروب القادم</label><input id="nextGroup" type="number" min="1" value="4" inputmode="numeric"></div>
+        </div>
+        <label for="prefix">بادئة اسم القروب (تُحفظ في هذا الجهاز)</label>
+        <input id="prefix" dir="ltr" placeholder="مثال: Group">
+        <label for="cname">اسم المسابقة (اسم الشيت)</label>
+        <input id="cname" placeholder="يُولَّد تلقائياً">
+      </details>
+      <button class="btn cta block" id="quickSend">إرسال المسابقة…</button>
+      <button class="btn block" id="create">تجهيز بدون إرسال</button>
       <div class="hint" id="createHint"></div>
     </div>
 

@@ -123,6 +123,7 @@
     ['contest', 'map', 'places', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
     [].forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.dataset.v === v); });
     if (v === 'map') { ensureMap(); setTimeout(function () { map.invalidateSize(); }, 50); if (!mapLoaded) { mapLoaded = true; initZones().then(function () { refreshMap(true); schedule(); }); } }
+    if (v === 'contest') setTimeout(function () { ensureMini(); if (mini) { mini.invalidateSize(); updateMini(); } }, 60);
     window.scrollTo(0, 0);
   }
   $('nav').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) showView(b.dataset.v); });
@@ -144,25 +145,55 @@
       var b = document.createElement('button'); b.type = 'button'; var dn = doneToday(p.name);
       b.className = 'chip' + (dn ? ' done' : '') + ($('area').value.trim() === p.name ? ' sel' : '');
       b.textContent = (dn ? '✓ ' : '') + p.name + (p.lat == null ? ' ⚠' : '');
-      b.addEventListener('click', function () { $('area').value = p.name; $('coords').value = fmtCoords(p); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); if (p.lat == null) toast('هذا الموقع بلا إحداثيات'); });
+      b.addEventListener('click', function () { $('area').value = p.name; $('coords').value = fmtCoords(p); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); updateMini(); if (p.lat == null) toast('هذا الموقع بلا إحداثيات: المس الخريطة لتحديده'); });
       box.appendChild(b);
     });
   }
   $('area').addEventListener('input', function () { if (!$('cname').dataset.touched) $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); });
-  $('coords').addEventListener('input', updateCoordHint);
+  $('coords').addEventListener('input', function () { updateCoordHint(); updateMini(); });
+  $('radius').addEventListener('input', function () { updateMini(); });
   $('cname').addEventListener('input', function () { this.dataset.touched = this.value ? '1' : ''; });
   $('prefix').addEventListener('change', function () { state.prefix = this.value.trim() || 'Group'; save(); updateHint(); });
   $('nextGroup').addEventListener('change', function () { var v = parseInt(this.value, 10); if (v > 0) { state.nextGroup = v; save(); updateHint(); } });
-  $('create').addEventListener('click', function () {
+  function openAdv() { var d = document.querySelector('.adv'); if (d) d.open = true; }
+  function createContest(requireCoords) {
     var area = $('area').value.trim(), amount = $('amount').value.trim(), unit = $('unit').value.trim();
-    if (!area) { toast('اختر المنطقة أو اكتبها'); return; } if (!amount) { toast('اكتب قيمة المكافأة'); return; }
-    var co = parseCoords($('coords').value), radius = parseFloat($('radius').value) || 2, num = parseInt($('nextGroup').value, 10); if (!(num > 0)) num = state.nextGroup;
+    var co = parseCoords($('coords').value), radius = parseFloat($('radius').value) || 2;
+    if (!area) { toast('اختر موقعاً من الأزرار أو اكتب اسم المنطقة'); openAdv(); return null; }
+    if (!amount) { toast('اكتب المبلغ'); return null; }
+    if (requireCoords && !co) { toast('الموقع بلا إحداثيات: المس الخريطة الصغيرة لتحديده'); return null; }
+    var num = parseInt($('nextGroup').value, 10); if (!(num > 0)) num = state.nextGroup;
     var c = { id: 'c' + Date.now(), group: (($('prefix').value.trim() || state.prefix || 'Group')) + num, area: area, amount: amount, unit: unit || 'قرش', quick: $('quick').value, name: safeName($('cname').value.trim() || defaultName()),
       lat: co ? co.lat : null, lng: co ? co.lng : null, radius: radius, created: stamp(new Date()), drivers: '', steps: STEPS.map(function () { return false; }), sent: null };
     state.prefix = ($('prefix').value.trim() || state.prefix || 'Group'); c.steps[0] = !!co; state.contests.unshift(c); state.active = c.id; state.nextGroup = num + 1; save();
     $('nextGroup').value = state.nextGroup; $('area').value = ''; $('coords').value = ''; $('cname').value = ''; $('cname').dataset.touched = '';
-    renderAll(); toast('أُنشئت المسابقة: ' + c.group); $('sendCard').scrollIntoView({ behavior: 'smooth' });
-  });
+    renderAll(); updateMini(); return c;
+  }
+  $('create').addEventListener('click', function () { var c = createContest(false); if (!c) return; toast('أُنشئت المسابقة: ' + c.group); $('sendCard').scrollIntoView({ behavior: 'smooth' }); });
+  $('quickSend').addEventListener('click', function () { if (busy) return; var c = createContest(true); if (!c) return; openConfirm(c); });
+
+  // small map: the chosen point and its radius
+  var mini = null, miniLayer = null;
+  function ensureMini() {
+    if (mini || typeof L === 'undefined' || !$('miniMap')) return;
+    mini = L.map('miniMap').setView([31.98, 35.89], 11);
+    var esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/', o = { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles © Esri' };
+    L.tileLayer(esri + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', o).addTo(mini);
+    L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', o).addTo(mini);
+    miniLayer = L.layerGroup().addTo(mini);
+    mini.on('click', function (e) {
+      $('coords').value = e.latlng.lat.toFixed(5) + ', ' + e.latlng.lng.toFixed(5);
+      if (!$('area').value.trim()) { toast('اكتب اسم المنطقة من «تفاصيل إضافية»'); openAdv(); }
+      updateCoordHint(); updateMini();
+    });
+  }
+  function updateMini() {
+    ensureMini(); if (!mini) return; miniLayer.clearLayers();
+    var co = parseCoords($('coords').value); if (!co) return; var km = parseFloat($('radius').value) || 2;
+    var circle = L.circle([co.lat, co.lng], { radius: km * 1000, color: '#EC7C01', weight: 2, fillColor: '#EC7C01', fillOpacity: 0.15 }).addTo(miniLayer);
+    L.circleMarker([co.lat, co.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#043CA1', fillOpacity: 1 }).addTo(miniLayer);
+    mini.fitBounds(circle.getBounds(), { padding: [12, 12] });
+  }
 
   function summaryHTML(c) {
     var t = texts(c);
@@ -217,8 +248,9 @@
   });
 
   var busy = false, dlg = { c: null, est: null }, pollTimer = null;
-  $('btnSend').addEventListener('click', async function () {
-    var c = cur(); if (!c || busy) return; var bad = validate(c); if (bad) { toast(bad); return; }
+  $('btnSend').addEventListener('click', function () { openConfirm(cur()); });
+  async function openConfirm(c) {
+    if (!c || busy) return; var bad = validate(c); if (bad) { toast(bad); return; }
     dlg.c = c; dlg.est = null; $('dlgSummary').innerHTML = summaryHTML(c); $('dlgCount').textContent = 'جارٍ حساب عدد الكباتن…';
     $('dlgWarn').textContent = c.sent ? 'تنبيه: هذه المسابقة أُرسلت من قبل (' + c.sent.at + '). الإرسال مرة ثانية سيصل للكباتن مرة ثانية.' : '';
     $('dlgMsg').textContent = ''; $('dlgMsg').className = 'dmsg'; $('dlgYes').disabled = true; $('dlgYes').textContent = 'نعم، أنا متأكد، أرسل'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إلغاء'; $('modal').hidden = false;
@@ -230,7 +262,7 @@
     }
     $('dlgWarn').textContent = ($('dlgWarn').textContent ? $('dlgWarn').textContent + '\n' : '') + 'هذا إرسال حقيقي: الإشعار يصل إلى الكباتن ولا يمكن التراجع عنه.';
     $('dlgYes').disabled = false;
-  });
+  }
   $('dlgNo').addEventListener('click', function () { if (!busy) $('modal').hidden = true; });
   $('dlgYes').addEventListener('click', async function () {
     var c = dlg.c; if (!c || busy) return; busy = true; $('dlgYes').disabled = true; $('dlgNo').disabled = true; $('dlgYes').textContent = 'جارٍ الإرسال…';
@@ -373,7 +405,7 @@
     var b = e.target.closest('button'); if (!b) return; var p = ($('peaks')._peaks || [])[+b.dataset.i]; if (!p) return;
     if (b.dataset.a === 'go') { map.setView([p.lat, p.lng], 15); window.scrollTo(0, 0); }
     if (b.dataset.a === 'prep') {
-      showView('contest'); $('area').value = p.place ? p.place.name : ''; $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint();
+      showView('contest'); $('area').value = p.place ? p.place.name : ''; $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); updateMini();
       toast('مسابقة من الخريطة (تقييم ' + Math.round(p.score) + ')' + (p.place ? '' : ': اكتب اسم المنطقة')); if (!p.place) $('area').focus();
     }
   });
@@ -411,7 +443,7 @@
 
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
-  renderSession(); renderAll();
+  renderSession(); renderAll(); updateMini();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   window.__mobileReady = true;
 })();

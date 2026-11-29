@@ -92,3 +92,6 @@ details summary{cursor:pointer;font-weight:700;color:var(--blue)}
 .toast.show{opacity:1}
 bdi{unicode-bidi:isolate}
 .leaflet-container{font-family:var(--font)}
+
+.minimap{height:230px;border:1px solid var(--lgray);border-radius:14px;margin:10px 0;overflow:hidden;background:#EEF1F7}
+.adv{margin-top:10px}
