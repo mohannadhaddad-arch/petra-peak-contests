@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var API = 'https://admin-api.riden.app';
-  var KEYS = { state: 'pk_state_v1', settings: 'pk_settings_v1', token: 'pk_token_v1', seen: 'pk_seen_v1' };
+  var KEYS = { state: 'pk_state_v1', settings: 'pk_settings_v1', token: 'pk_token_v1', refresh: 'pk_refresh_v1', email: 'pk_email_v1', seen: 'pk_seen_v1' };
   var QUICK = { '15 min': 15, '30 min': 30, '45 min': 45, '1 hour': 60, '2 hours': 120, '4 hours': 240, 'Never': null };
   var FOLDER_HINT = 'مجلد «مسابقات الذروه»';
   var STEPS = [
@@ -66,12 +66,33 @@
     }
   })();
   function token() { var t = LS.get(KEYS.token, null); return t && jwtExp(t) > Date.now() + 30000 ? t : null; }
-  function renderSession() {
-    var b = $('sess'), t = token();
-    if (t) { var mins = Math.max(0, Math.round((jwtExp(t) - Date.now()) / 60000)); b.textContent = 'الجلسة ' + mins + ' د'; b.className = 'sess ok'; }
-    else { b.textContent = 'اربط الجلسة'; b.className = 'sess bad'; }
+  // ---- direct sign-in against the dashboard's Cognito pool (password goes only to Cognito) ----
+  var COGNITO = 'https://cognito-idp.us-west-2.amazonaws.com/', COGNITO_CLIENT = '3f7fqptud5tdkfl34lon3uqnpj';
+  async function cognito(target, body) {
+    var res = await fetch(COGNITO, { method: 'POST', headers: { 'Content-Type': 'application/x-amz-json-1.1', 'X-Amz-Target': 'AWSCognitoIdentityProviderService.' + target }, body: JSON.stringify(body) });
+    var j = await res.json().catch(function () { return {}; });
+    if (!res.ok) { var e = new Error(j.message || ('HTTP ' + res.status)); e.type = j.__type || ''; throw e; }
+    return j;
   }
-  setInterval(renderSession, 30000);
+  async function signIn(email, pass) {
+    var j = await cognito('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', ClientId: COGNITO_CLIENT, AuthParameters: { USERNAME: email, PASSWORD: pass } });
+    if (j.ChallengeName) throw new Error('الحساب يحتاج خطوة إضافية (' + j.ChallengeName + ') غير مدعومة هنا. استعمل الطريقة البديلة.');
+    var r = j.AuthenticationResult; LS.set(KEYS.token, r.IdToken); LS.set(KEYS.refresh, r.RefreshToken || null); LS.set(KEYS.email, email); renderSession();
+  }
+  async function refreshSession() {
+    var rt = LS.get(KEYS.refresh, null); if (!rt) return false;
+    try { var j = await cognito('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', ClientId: COGNITO_CLIENT, AuthParameters: { REFRESH_TOKEN: rt } }); LS.set(KEYS.token, j.AuthenticationResult.IdToken); renderSession(); return true; }
+    catch (e) { if (/NotAuthorized/i.test(e.type || '') || /refresh token/i.test(e.message || '')) { LS.set(KEYS.refresh, null); renderSession(); } return false; }
+  }
+  async function ensureToken() { var t = token(); if (t && jwtExp(t) > Date.now() + 120000) return t; if (await refreshSession()) return token(); return t; }
+  function signOut() { LS.set(KEYS.token, null); LS.set(KEYS.refresh, null); renderSession(); }
+  function renderSession() {
+    var b = $('sess'), t = token(), hasRefresh = !!LS.get(KEYS.refresh, null);
+    if (t) { var mins = Math.max(0, Math.round((jwtExp(t) - Date.now()) / 60000)); b.textContent = hasRefresh ? 'متصل ✓' : 'الجلسة ' + mins + ' د'; b.className = 'sess ok'; }
+    else if (hasRefresh) { b.textContent = 'متصل ✓'; b.className = 'sess ok'; }
+    else { b.textContent = 'تسجيل الدخول'; b.className = 'sess bad'; }
+  }
+  setInterval(function () { renderSession(); if (LS.get(KEYS.refresh, null)) ensureToken(); }, 60000);
   var bookmarklet = function () {
     var host = location.origin + location.pathname;
     var code = "(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}location.href='" + host + "#t='+encodeURIComponent(t)}catch(e){alert(e)}})()";
@@ -79,16 +100,26 @@
     return 'javascript:' + encodeURIComponent(code).replace(/%21/g, '!').replace(/%7E/g, '~').replace(/%2A/g, '*').replace(/%27/g, "'").replace(/%28/g, '(').replace(/%29/g, ')');
   };
   $('sess').addEventListener('click', function () {
-    var t = token();
-    $('sessState').textContent = t ? 'الجلسة صالحة لمدة ' + Math.round((jwtExp(t) - Date.now()) / 60000) + ' دقيقة تقريباً.' : 'لا توجد جلسة صالحة. اربطها بالخطوات التالية.';
-    $('sessModal').hidden = false;
+    var t = token(), has = !!LS.get(KEYS.refresh, null);
+    $('sessState').textContent = has ? 'متصل: الدخول يتجدد تلقائياً.' : (t ? 'الجلسة صالحة لمدة ' + Math.round((jwtExp(t) - Date.now()) / 60000) + ' دقيقة تقريباً.' : 'غير مسجّل. أدخل بريدك وكلمة السر.');
+    $('siEmail').value = LS.get(KEYS.email, '') || ''; $('siPass').value = ''; $('siMsg').textContent = ''; $('siMsg').className = 'dmsg';
+    $('siOut').hidden = !(t || has); $('sessModal').hidden = false;
   });
+  $('siBtn').addEventListener('click', async function () {
+    var email = $('siEmail').value.trim(), pass = $('siPass').value; var m = $('siMsg');
+    if (!email || !pass) { m.className = 'dmsg err'; m.textContent = 'اكتب البريد وكلمة السر.'; return; }
+    $('siBtn').disabled = true; m.className = 'dmsg'; m.textContent = 'جارٍ الدخول…';
+    try { await signIn(email, pass); $('siPass').value = ''; $('sessModal').hidden = true; toast('تم الدخول'); }
+    catch (e) { m.className = 'dmsg err'; m.textContent = (e.type && /NotAuthorized|UserNotFound/i.test(e.type)) ? 'البريد أو كلمة السر غير صحيحة.' : ('تعذّر الدخول: ' + e.message); }
+    finally { $('siBtn').disabled = false; }
+  });
+  $('siOut').addEventListener('click', function () { signOut(); $('sessModal').hidden = true; toast('تم تسجيل الخروج'); });
   $('sessClose').addEventListener('click', function () { $('sessModal').hidden = true; });
   $('copyBm').addEventListener('click', function () { copy(bookmarklet(), 'تم نسخ الكود'); });
 
   function NoToken() { var e = new Error('NO_TOKEN'); e.code = 'NO_TOKEN'; return e; }
   async function call(method, path, opts) {
-    opts = opts || {}; var tk = token(); if (!tk) { renderSession(); throw NoToken(); }
+    opts = opts || {}; var tk = await ensureToken(); if (!tk || jwtExp(tk) < Date.now() + 10000) { renderSession(); throw NoToken(); }
     var url = API + (path.charAt(0) === '/' ? path : '/' + path);
     if (opts.params) { var qs = new URLSearchParams(); Object.keys(opts.params).forEach(function (k) { if (opts.params[k] != null) qs.set(k, opts.params[k]); }); url += '?' + qs.toString(); }
     var init = { method: method, headers: { Authorization: 'Bearer ' + tk } };
@@ -102,7 +133,7 @@
     }
     return json;
   }
-  function errMsg(e) { return e && e.code === 'NO_TOKEN' ? 'الجلسة منتهية أو غير مربوطة. اضغط «اربط الجلسة» أعلى الشاشة.' : ((e && e.message) || String(e)); }
+  function errMsg(e) { return e && e.code === 'NO_TOKEN' ? 'غير مسجّل الدخول. اضغط الزر أعلى الشاشة وسجّل دخولك.' : ((e && e.message) || String(e)); }
   var Api = {
     zones: async function () { var j = await call('GET', '/zones'), d = j && j.data; var a = Array.isArray(d) ? d : (d && (d.zones || d.data || d.items)) || [];
       return a.filter(function (z) { return z && z.country && z.city; }).map(function (z) { return { id: z.country + '::' + z.city, name: z.name || z.city, city: z.city }; }); },
@@ -446,6 +477,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   renderSession(); renderAll(); updateMini();
+  if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   window.__mobileReady = true;
 })();

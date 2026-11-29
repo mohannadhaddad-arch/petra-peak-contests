@@ -136,24 +136,27 @@
 <!-- session sheet -->
 <div id="sessModal" class="modal" hidden>
   <div class="dlg">
-    <div class="dhead">ربط الجلسة بلوحة الإدارة</div>
+    <div class="dhead">تسجيل الدخول</div>
     <div class="dbody">
       <p id="sessState" class="count"></p>
-      <ol class="how">
-        <li>افتح <b>admin.riden.app</b> في <b>Chrome</b> (Samsung Internet لا يشغّل الكود) وسجّل الدخول.</li>
-        <li>اضغط على شريط العنوان واكتب اسم الإشارة المرجعية <b>zz</b> (أنشئها مرة واحدة من الخطوات أدناه) واختر الاقتراح.</li>
-        <li>تنتقل لهذه الصفحة وهي مرتبطة بجلستك. الجلسة تنتهي بعد ساعة تقريباً، أعد الخطوتين وقتها.</li>
-      </ol>
-      <details>
-        <summary>إنشاء الإشارة المرجعية (مرة واحدة)</summary>
+      <div id="signinBox">
+        <label for="siEmail">البريد الإلكتروني (حساب لوحة الإدارة)</label>
+        <input id="siEmail" type="email" dir="ltr" autocomplete="username" inputmode="email" autocapitalize="off">
+        <label for="siPass">كلمة السر</label>
+        <input id="siPass" type="password" dir="ltr" autocomplete="current-password">
+        <button class="btn primary block" id="siBtn">دخول</button>
+        <div id="siMsg" class="dmsg"></div>
+        <p class="hint">كلمة السر تُرسل مباشرة إلى خدمة تسجيل الدخول الخاصة بلوحة الإدارة (Amazon Cognito) ولا تُحفظ في الصفحة. يُحفظ فقط رمز دخول على هذا الجهاز يتجدد تلقائياً، فلا تحتاج الدخول كل ساعة.</p>
+      </div>
+      <button class="btn danger block" id="siOut" hidden>تسجيل خروج من هذا الجهاز</button>
+      <details style="margin-top:12px">
+        <summary>طريقة بديلة: نقل الجلسة من لوحة الإدارة (للحساب الذي يدخل بـ Google)</summary>
         <ol class="how">
-          <li>اضغط «نسخ الكود».</li>
-          <li>احفظ أي صفحة كإشارة مرجعية باسم <b>zz</b> (Chrome: ⋮ ← ☆، وSamsung Internet: النجمة ☆ داخل شريط العنوان).</li>
-          <li>افتح الإشارات المرجعية (النجمة ☆ في الشريط السفلي) ← اضغط مطولاً على الصفحة المحفوظة ← تعديل، ثم الصق الكود في خانة العنوان (URL) واحفظ.</li>
+          <li>افتح <b>admin.riden.app</b> في <b>Chrome</b> وسجّل الدخول.</li>
+          <li>احفظ الصفحة كإشارة مرجعية باسم <b>zz</b> وضع في عنوانها الكود، ثم اكتب <b>zz</b> في شريط العنوان واختر الاقتراح.</li>
         </ol>
+        <button class="btn block" id="copyBm">نسخ الكود</button>
       </details>
-      <button class="btn primary block" id="copyBm">نسخ الكود</button>
-      <p class="hint">الجلسة تُنقل داخل رابط الصفحة فقط، ولا تُرسل لأي خادم غير لوحة الإدارة.</p>
     </div>
     <div class="dfoot"><button class="btn block" id="sessClose">إغلاق</button></div>
   </div>
