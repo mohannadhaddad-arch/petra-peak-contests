@@ -1,0 +1,417 @@
+(function () {
+  'use strict';
+  var API = 'https://admin-api.riden.app';
+  var KEYS = { state: 'pk_state_v1', settings: 'pk_settings_v1', token: 'pk_token_v1', seen: 'pk_seen_v1' };
+  var QUICK = { '15 min': 15, '30 min': 30, '45 min': 45, '1 hour': 60, '2 hours': 120, '4 hours': 240, 'Never': null };
+  var FOLDER_HINT = 'مجلد «مسابقات الذروه»';
+  var STEPS = [
+    { t: 'تحديد الموقع والإحداثيات', d: 'المنطقة + lat, lng + نصف القطر.' },
+    { t: 'إنشاء القروب', d: 'يُنشأ تلقائياً عند الإرسال.' },
+    { t: 'فحص عدد الكباتن', d: 'يظهر في نافذة التأكيد.' },
+    { t: 'الإرسال بعد التأكيد', d: 'من هنا بعد «هل أنت متأكد؟».' },
+    { t: 'تنزيل الشيت', d: 'زر «تنزيل الشيت» بعد اكتمال المهمة.' },
+    { t: 'حفظ الشيت باسم المسابقة', d: 'احفظه في ' + FOLDER_HINT + '.' }
+  ];
+  var $ = function (id) { return document.getElementById(id); };
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var state = Object.assign({ nextGroup: 4, active: null, contests: [], places: [], prefix: 'Group' }, LS.get(KEYS.state, {}));
+  var settings = Object.assign({ zone: '', minScore: 70, intervalSec: 30, sound: true, wake: false }, LS.get(KEYS.settings, {}));
+  function save() { LS.set(KEYS.state, state); }
+  function saveSettings() { LS.set(KEYS.settings, settings); }
+
+  // ---------- helpers ----------
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function stamp(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function today() { return stamp(new Date()).slice(0, 10); }
+  function safeName(s) { return String(s).replace(/[\\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim(); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }); }
+  function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(function () { t.classList.remove('show'); }, 2000); }
+  function copy(text, done) {
+    function fb() { var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast(done || 'تم النسخ'); } catch (e) { toast('تعذّر النسخ'); } document.body.removeChild(ta); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast(done || 'تم النسخ'); }, fb); else fb();
+  }
+  function parseCoords(s) {
+    var m = String(s || '').match(/(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) return null; var lat = +m[1], lng = +m[2];
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null; return { lat: lat, lng: lng };
+  }
+  function fmtCoords(p) { return p && p.lat != null ? (+p.lat).toFixed(5) + ', ' + (+p.lng).toFixed(5) : ''; }
+  function haversineKm(a, b) {
+    var R = 6371, r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+    var s = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+  function nearestPlace(pt, maxKm) {
+    var best = null;
+    state.places.forEach(function (p) { if (p.lat == null) return; var d = haversineKm(pt, p); if (d <= maxKm && (!best || d < best.km)) best = { place: p, km: d }; });
+    return best;
+  }
+  function scoreColor(score, st) {
+    score = Number(score) || 0; if (st === 'IN_VALID' && score > 40) return '#fff200';
+    return score > 150 ? '#93000A' : score > 100 ? '#BA1A1A' : score > 85 ? '#DE3730' : score > 70 ? '#FF5449' : score > 40 ? '#FFB4AB' : '#2196F3';
+  }
+  function centroid(ring) { var x = 0, y = 0, n = 0; ring.forEach(function (p) { x += p[0]; y += p[1]; n++; }); return n ? { lat: y / n, lng: x / n } : null; }
+
+  // ---------- session (token handed over from admin.riden.app by the bookmarklet) ----------
+  function jwtExp(t) { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (e) { return 0; } }
+  (function takeFragment() {
+    var m = location.hash.match(/[#&]t=([^&]+)/);
+    if (m) {
+      var t = decodeURIComponent(m[1]);
+      if (jwtExp(t) > Date.now()) LS.set(KEYS.token, t);
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    }
+  })();
+  function token() { var t = LS.get(KEYS.token, null); return t && jwtExp(t) > Date.now() + 30000 ? t : null; }
+  function renderSession() {
+    var b = $('sess'), t = token();
+    if (t) { var mins = Math.max(0, Math.round((jwtExp(t) - Date.now()) / 60000)); b.textContent = 'الجلسة ' + mins + ' د'; b.className = 'sess ok'; }
+    else { b.textContent = 'اربط الجلسة'; b.className = 'sess bad'; }
+  }
+  setInterval(renderSession, 30000);
+  var bookmarklet = function () {
+    var host = location.origin + location.pathname;
+    return "javascript:(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}location.href='" + host + "#t='+encodeURIComponent(t)}catch(e){alert(e)}})()";
+  };
+  $('sess').addEventListener('click', function () {
+    var t = token();
+    $('sessState').textContent = t ? 'الجلسة صالحة لمدة ' + Math.round((jwtExp(t) - Date.now()) / 60000) + ' دقيقة تقريباً.' : 'لا توجد جلسة صالحة. اربطها بالخطوات التالية.';
+    $('sessModal').hidden = false;
+  });
+  $('sessClose').addEventListener('click', function () { $('sessModal').hidden = true; });
+  $('copyBm').addEventListener('click', function () { copy(bookmarklet(), 'تم نسخ الكود'); });
+
+  function NoToken() { var e = new Error('NO_TOKEN'); e.code = 'NO_TOKEN'; return e; }
+  async function call(method, path, opts) {
+    opts = opts || {}; var tk = token(); if (!tk) { renderSession(); throw NoToken(); }
+    var url = API + (path.charAt(0) === '/' ? path : '/' + path);
+    if (opts.params) { var qs = new URLSearchParams(); Object.keys(opts.params).forEach(function (k) { if (opts.params[k] != null) qs.set(k, opts.params[k]); }); url += '?' + qs.toString(); }
+    var init = { method: method, headers: { Authorization: 'Bearer ' + tk } };
+    if (opts.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    var res = await fetch(url, init), text = await res.text(), json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (e) {}
+    if (res.status === 401) { LS.set(KEYS.token, null); renderSession(); throw NoToken(); }
+    if (!res.ok) {
+      var msg = (json && (json.error_message || json.message || (json.error && (json.error.detail || json.error.error || json.error)))) || ('HTTP ' + res.status);
+      var err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg)); err.status = res.status; throw err;
+    }
+    return json;
+  }
+  function errMsg(e) { return e && e.code === 'NO_TOKEN' ? 'الجلسة منتهية أو غير مربوطة. اضغط «اربط الجلسة» أعلى الشاشة.' : ((e && e.message) || String(e)); }
+  var Api = {
+    zones: async function () { var j = await call('GET', '/zones'), d = j && j.data; var a = Array.isArray(d) ? d : (d && (d.zones || d.data || d.items)) || [];
+      return a.filter(function (z) { return z && z.country && z.city; }).map(function (z) { return { id: z.country + '::' + z.city, name: z.name || z.city, city: z.city }; }); },
+    hexagons: async function (zid) { var j = await call('GET', '/zones/' + zid + '/hexagons/demand'); return ((j && j.data && j.data.hexagons) || []).filter(function (h) { return h && h.boundary && h.boundary.coordinates && h.boundary.coordinates[0]; }); },
+    findGroup: async function (name) { var j = await call('GET', '/groups', { params: { name: name, target: 'drivers', perPage: 20 } }); var a = (j && j.data && j.data.data) || []; return a.filter(function (x) { return x && x.name === name; })[0] || null; },
+    ensureGroup: async function (name) {
+      var g = await Api.findGroup(name); if (g) return g;
+      await call('PUT', '/groups', { body: { name: name, description: name, target: 'drivers', locked: false } });
+      for (var i = 0; i < 4; i++) { g = await Api.findGroup(name); if (g) return g; await new Promise(function (r) { setTimeout(r, 600); }); }
+      throw new Error('تم إنشاء القروب لكن تعذّر العثور عليه: ' + name);
+    },
+    estimate: async function (p) { var j = await call('GET', '/driver-location-campaigns/estimate', { params: { latitude: String(p.lat), longitude: String(p.lng), radius: String(p.radius), statuses: 'AVAILABLE,UNAVAILABLE', recencySeconds: '900' } }); var d = (j && j.data) || {}; return { total: d.total || 0, byStatus: d.byStatus || {} }; },
+    // real send: only the confirmation dialog passes confirmed:true
+    send: async function (payload, guard) { if (!guard || guard.confirmed !== true) throw new Error('الإرسال يحتاج تأكيداً'); return call('POST', '/driver-location-campaigns', { body: payload }); },
+    last: async function () { var j = await call('GET', '/driver-location-campaigns/last'); return (j && j.data) || null; }
+  };
+
+  // ---------- navigation ----------
+  function showView(v) {
+    ['contest', 'map', 'places', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
+    [].forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.dataset.v === v); });
+    if (v === 'map') { ensureMap(); setTimeout(function () { map.invalidateSize(); }, 50); if (!mapLoaded) { mapLoaded = true; initZones().then(function () { refreshMap(true); schedule(); }); } }
+    window.scrollTo(0, 0);
+  }
+  $('nav').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) showView(b.dataset.v); });
+
+  // ---------- contest ----------
+  function cur() { return state.contests.filter(function (c) { return c.id === state.active; })[0]; }
+  function texts(c) { var r = c.amount + ' ' + c.unit; return { title: 'لكل رحلة مكتملة احصل على ' + r, body: 'لكل رحلة مكتملة في منطقة (' + c.area + ') احصل على ' + r }; }
+  function defaultName() { var a = $('area').value.trim() || 'منطقة'; return safeName(a + ' ' + stamp(new Date()).replace(':', '-')); }
+  function doneToday(n) { var t = today(); return state.contests.some(function (c) { return c.area === n && String(c.created).slice(0, 10) === t; }); }
+  function updateHint() { $('createHint').innerHTML = 'القروب القادم: <bdi>' + esc(state.prefix || 'Group') + state.nextGroup + '</bdi>'; }
+  function updateCoordHint() {
+    var co = parseCoords($('coords').value);
+    $('coordHint').innerHTML = (!$('area').value.trim() || co) ? '' : '<span style="color:#C70010;font-weight:700">أدخل الإحداثيات (أو حدّدها من تبويب المواقع) لتتمكن من الإرسال.</span>';
+  }
+  function renderChips() {
+    var box = $('chips'); box.innerHTML = '';
+    if (!state.places.length) { box.innerHTML = '<span class="hint">لا توجد مواقع. أضفها من تبويب المواقع.</span>'; return; }
+    state.places.forEach(function (p) {
+      var b = document.createElement('button'); b.type = 'button'; var dn = doneToday(p.name);
+      b.className = 'chip' + (dn ? ' done' : '') + ($('area').value.trim() === p.name ? ' sel' : '');
+      b.textContent = (dn ? '✓ ' : '') + p.name + (p.lat == null ? ' ⚠' : '');
+      b.addEventListener('click', function () { $('area').value = p.name; $('coords').value = fmtCoords(p); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); if (p.lat == null) toast('هذا الموقع بلا إحداثيات'); });
+      box.appendChild(b);
+    });
+  }
+  $('area').addEventListener('input', function () { if (!$('cname').dataset.touched) $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); });
+  $('coords').addEventListener('input', updateCoordHint);
+  $('cname').addEventListener('input', function () { this.dataset.touched = this.value ? '1' : ''; });
+  $('prefix').addEventListener('change', function () { state.prefix = this.value.trim() || 'Group'; save(); updateHint(); });
+  $('nextGroup').addEventListener('change', function () { var v = parseInt(this.value, 10); if (v > 0) { state.nextGroup = v; save(); updateHint(); } });
+  $('create').addEventListener('click', function () {
+    var area = $('area').value.trim(), amount = $('amount').value.trim(), unit = $('unit').value.trim();
+    if (!area) { toast('اختر المنطقة أو اكتبها'); return; } if (!amount) { toast('اكتب قيمة المكافأة'); return; }
+    var co = parseCoords($('coords').value), radius = parseFloat($('radius').value) || 2, num = parseInt($('nextGroup').value, 10); if (!(num > 0)) num = state.nextGroup;
+    var c = { id: 'c' + Date.now(), group: (($('prefix').value.trim() || state.prefix || 'Group')) + num, area: area, amount: amount, unit: unit || 'قرش', quick: $('quick').value, name: safeName($('cname').value.trim() || defaultName()),
+      lat: co ? co.lat : null, lng: co ? co.lng : null, radius: radius, created: stamp(new Date()), drivers: '', steps: STEPS.map(function () { return false; }), sent: null };
+    state.prefix = ($('prefix').value.trim() || state.prefix || 'Group'); c.steps[0] = !!co; state.contests.unshift(c); state.active = c.id; state.nextGroup = num + 1; save();
+    $('nextGroup').value = state.nextGroup; $('area').value = ''; $('coords').value = ''; $('cname').value = ''; $('cname').dataset.touched = '';
+    renderAll(); toast('أُنشئت المسابقة: ' + c.group); $('sendCard').scrollIntoView({ behavior: 'smooth' });
+  });
+
+  function summaryHTML(c) {
+    var t = texts(c);
+    return [['المنطقة', esc(c.area)], ['الإحداثيات', '<bdi>' + esc(fmtCoords(c) || '— غير محددة —') + '</bdi>'], ['نصف القطر', '<bdi>' + esc(c.radius) + '</bdi> كم'], ['القروب', '<bdi>' + esc(c.group) + '</bdi>'],
+      ['الحالات', 'Available + Unavailable'], ['آخر ظهور', '15 دقيقة'], ['البقاء في القروب', '<bdi>' + esc(c.quick) + '</bdi>'], ['العنوان', esc(t.title)], ['النص', esc(t.body)]]
+      .map(function (r) { return '<div><b>' + r[0] + '</b><span>' + r[1] + '</span></div>'; }).join('');
+  }
+  function validate(c) {
+    if (!c.area) return 'اسم المنطقة فارغ'; if (c.lat == null || c.lng == null) return 'الإحداثيات غير محددة'; if (!(c.radius > 0)) return 'نصف القطر غير صحيح';
+    var t = texts(c); if (t.title.length > 65) return 'العنوان أطول من 65 حرفاً'; if (t.body.length > 240) return 'النص أطول من 240 حرفاً'; return null;
+  }
+  function byStatusText(bs) { var p = Object.keys(bs || {}).map(function (k) { return k.toLowerCase() + '=' + bs[k]; }); return p.length ? '⁦(' + p.join(' · ') + ')⁩' : ''; }
+  function field(label, value, maxLen) {
+    var f = document.createElement('div'); f.className = 'field'; var top = document.createElement('div'); top.className = 'top2';
+    var l = document.createElement('span'); l.className = 'lbl'; l.textContent = label; top.appendChild(l);
+    var r = document.createElement('span'); if (maxLen) { var cn = document.createElement('span'); cn.className = 'cnt' + (value.length > maxLen ? ' over' : ''); cn.textContent = value.length + '/' + maxLen + ' '; r.appendChild(cn); }
+    var b = document.createElement('button'); b.className = 'btn small'; b.textContent = 'نسخ'; b.addEventListener('click', function () { copy(value); }); r.appendChild(b); top.appendChild(r); f.appendChild(top);
+    var v = document.createElement('div'); v.className = 'val'; v.textContent = value; v.dir = /^[؀-ۿ]/.test(value) ? 'rtl' : 'ltr'; if (v.dir === 'ltr') v.style.textAlign = 'right'; f.appendChild(v); return f;
+  }
+  function renderSend() {
+    var c = cur(); $('sendEmpty').hidden = !!c; $('sendBox').hidden = !c; $('sendFor').textContent = c ? '— ' + c.group + ' · ' + c.area : '';
+    if (!c) return;
+    $('sendSummary').innerHTML = summaryHTML(c); $('btnSend').textContent = c.sent ? 'إعادة إرسال…' : 'إرسال المسابقة…';
+    $('estimateOut').textContent = c.sent ? 'أُرسلت بتاريخ ' + c.sent.at + (c.sent.total != null ? ' · عدد الكباتن المقدّر ' + c.sent.total : '') : '';
+    var box = $('outBox'); box.innerHTML = ''; var t = texts(c);
+    box.appendChild(field('Group name = Group description', c.group)); box.appendChild(field('Address', c.area));
+    box.appendChild(field('Notification title (English) و (Arabic): نفس النص', t.title, 65)); box.appendChild(field('Notification body (English) و (Arabic): نفس النص', t.body, 240));
+    box.appendChild(field('اسم ملف الشيت', c.name));
+    renderLast(c); renderSteps(c);
+  }
+  function renderLast(c) {
+    var box = $('lastBox'), L = c && c.last; if (!L) { box.hidden = true; return; } box.hidden = false;
+    box.innerHTML = '<div><b>الشيت الأخير:</b> ' + esc(L.totalDrivers) + ' كابتن · أُضيف ' + esc(L.addedToGroup) + ' · أُشعر ' + esc(L.notified) + '</div>' +
+      (L.downloadUrl ? '<div style="margin-top:8px"><a class="btn primary" id="dlSheet" href="' + esc(L.downloadUrl) + '" target="_blank" rel="noopener">تنزيل الشيت</a></div><div class="hint">سمِّه: <bdi>' + esc(c.name) + '</bdi></div>' : '<div class="hint">الشيت قيد التجهيز…</div>');
+    var a = $('dlSheet'); if (a) a.addEventListener('click', function () { c.steps[4] = true; save(); renderSteps(c); });
+  }
+  function renderSteps(c) {
+    var ul = $('steps'); ul.innerHTML = ''; if (!c) return; if (c.lat != null) c.steps[0] = true;
+    $('drivers').value = c.drivers; $('barFill').style.width = (c.steps.filter(Boolean).length / STEPS.length * 100) + '%';
+    STEPS.forEach(function (s, i) {
+      var li = document.createElement('li'); li.className = 'step' + (c.steps[i] ? ' done' : ''); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = !!c.steps[i];
+      cb.addEventListener('change', function () { c.steps[i] = cb.checked; save(); renderSteps(c); renderLog(); });
+      var b = document.createElement('div'); b.innerHTML = '<div class="t">' + (i + 1) + '. ' + esc(s.t) + '</div><div class="d">' + esc(s.d) + '</div>'; li.appendChild(cb); li.appendChild(b); ul.appendChild(li);
+    });
+  }
+  $('drivers').addEventListener('input', function () { var c = cur(); if (c) { c.drivers = this.value; save(); renderLog(); } });
+
+  $('btnEstimate').addEventListener('click', async function () {
+    var c = cur(); if (!c) return; var bad = validate(c); if (bad) { toast(bad); return; } $('estimateOut').textContent = 'جارٍ العدّ…';
+    try { var r = await Api.estimate(c); $('estimateOut').textContent = 'عدد الكباتن المتوقع: ' + r.total + '  ' + byStatusText(r.byStatus); c.steps[2] = true; save(); renderSteps(c); }
+    catch (e) { $('estimateOut').textContent = 'تعذّر العدّ: ' + errMsg(e); }
+  });
+
+  var busy = false, dlg = { c: null, est: null }, pollTimer = null;
+  $('btnSend').addEventListener('click', async function () {
+    var c = cur(); if (!c || busy) return; var bad = validate(c); if (bad) { toast(bad); return; }
+    dlg.c = c; dlg.est = null; $('dlgSummary').innerHTML = summaryHTML(c); $('dlgCount').textContent = 'جارٍ حساب عدد الكباتن…';
+    $('dlgWarn').textContent = c.sent ? 'تنبيه: هذه المسابقة أُرسلت من قبل (' + c.sent.at + '). الإرسال مرة ثانية سيصل للكباتن مرة ثانية.' : '';
+    $('dlgMsg').textContent = ''; $('dlgMsg').className = 'dmsg'; $('dlgYes').disabled = true; $('dlgYes').textContent = 'نعم، أنا متأكد، أرسل'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إلغاء'; $('modal').hidden = false;
+    try {
+      var r = await Api.estimate(c); dlg.est = r; $('dlgCount').textContent = 'سيصل الإشعار إلى ' + r.total + ' كابتن تقريباً  ' + byStatusText(r.byStatus); c.steps[2] = true; save(); renderSteps(c);
+    } catch (e) {
+      $('dlgCount').textContent = 'تعذّر حساب عدد الكباتن: ' + errMsg(e);
+      if (e && e.code === 'NO_TOKEN') { $('dlgMsg').textContent = 'اربط الجلسة ثم أعد المحاولة.'; $('dlgMsg').className = 'dmsg err'; return; }
+    }
+    $('dlgWarn').textContent = ($('dlgWarn').textContent ? $('dlgWarn').textContent + '\n' : '') + 'هذا إرسال حقيقي: الإشعار يصل إلى الكباتن ولا يمكن التراجع عنه.';
+    $('dlgYes').disabled = false;
+  });
+  $('dlgNo').addEventListener('click', function () { if (!busy) $('modal').hidden = true; });
+  $('dlgYes').addEventListener('click', async function () {
+    var c = dlg.c; if (!c || busy) return; busy = true; $('dlgYes').disabled = true; $('dlgNo').disabled = true; $('dlgYes').textContent = 'جارٍ الإرسال…';
+    var msg = $('dlgMsg'); msg.className = 'dmsg'; msg.textContent = 'جارٍ إنشاء القروب أو البحث عنه…';
+    try {
+      var g = await Api.ensureGroup(c.group); c.steps[1] = true; save(); renderSteps(c); msg.textContent = 'جارٍ إرسال المسابقة…';
+      var t = texts(c), q = QUICK[c.quick], sentAt = Date.now();
+      var payload = { point: { lat: +c.lat, lng: +c.lng }, address: c.area, radius: Number(c.radius), groupId: g.id, groupName: g.name, statuses: ['AVAILABLE', 'UNAVAILABLE'], recencySeconds: 900, maxDrivers: 5000,
+        notification: { title: t.title, description: t.body, titleArabic: t.title, descriptionArabic: t.body } };
+      if (q) payload.expiryMinutes = q;
+      await Api.send(payload, { confirmed: true });
+      c.sent = { at: stamp(new Date()), ts: sentAt, total: dlg.est ? dlg.est.total : null, groupId: g.id }; c.steps[3] = true; save(); renderAll();
+      msg.className = 'dmsg ok'; msg.textContent = 'تم بدء المسابقة. الكباتن يُضافون إلى القروب ويصلهم الإشعار الآن.'; $('dlgYes').textContent = 'تم'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إغلاق'; pollLast(c);
+    } catch (e) {
+      msg.className = 'dmsg err'; msg.textContent = 'فشل الإرسال: ' + errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إغلاق';
+    } finally { busy = false; }
+  });
+  function pollLast(c) {
+    clearTimeout(pollTimer); var tries = 0;
+    (function tick() {
+      tries++;
+      Api.last().then(function (L) {
+        if (L && L.generatedAt && new Date(L.generatedAt).getTime() >= (c.sent ? c.sent.ts - 60000 : 0)) {
+          c.last = L; if (L.totalDrivers != null && !c.drivers) c.drivers = String(L.totalDrivers); save(); renderSend(); renderLog(); if (L.downloadUrl) return;
+        }
+        if (tries < 24) pollTimer = setTimeout(tick, 5000);
+      }).catch(function () { if (tries < 24) pollTimer = setTimeout(tick, 8000); });
+    })();
+  }
+
+  // ---------- places ----------
+  var picking = null;
+  function renderPlaces() {
+    var box = $('placeList'); box.innerHTML = '';
+    if (!state.places.length) { box.innerHTML = '<div class="empty">لا توجد مواقع. أضف موقعاً أو استورد من الإضافة.</div>'; return; }
+    state.places.forEach(function (p, i) {
+      var it = document.createElement('div'); it.className = 'item';
+      it.innerHTML = '<div class="r1"><div><div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.period || '') + (p.lat == null ? ' · <span style="color:#C70010;font-weight:700">بدون إحداثيات</span>' : '') + '</div></div></div>' +
+        '<input class="co" dir="ltr" inputmode="decimal" data-co="' + i + '" placeholder="lat, lng" value="' + esc(fmtCoords(p)) + '">' +
+        '<div class="btns"><button class="btn small" data-a="pick" data-i="' + i + '">على الخريطة</button><button class="btn small danger" data-a="del" data-i="' + i + '">حذف</button></div>';
+      box.appendChild(it);
+    });
+  }
+  $('placeList').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; var i = +b.dataset.i, p = state.places[i]; if (!p) return;
+    if (b.dataset.a === 'del' && confirm('حذف الموقع «' + p.name + '»؟')) { state.places.splice(i, 1); save(); renderPlaces(); renderChips(); drawMarkers(); }
+    if (b.dataset.a === 'pick') { picking = i; showView('map'); updatePickBar(); toast('المس مكان الموقع على الخريطة'); }
+  });
+  $('placeList').addEventListener('change', function (e) {
+    var inp = e.target.closest('input[data-co]'); if (!inp) return; var p = state.places[+inp.dataset.co]; if (!p) return; var v = inp.value.trim();
+    if (!v) { p.lat = null; p.lng = null; } else { var co = parseCoords(v); if (!co) { toast('صيغة غير صحيحة'); inp.value = fmtCoords(p); return; } p.lat = co.lat; p.lng = co.lng; }
+    save(); renderPlaces(); renderChips(); drawMarkers(); toast('تم الحفظ');
+  });
+  $('addPlace').addEventListener('click', function () {
+    var n = $('newPlace').value.trim(), co = parseCoords($('newCoords').value); if (!n) { toast('اكتب اسم الموقع'); return; }
+    if (state.places.some(function (p) { return p.name === n; })) { toast('الموقع موجود'); return; }
+    state.places.push({ name: n, period: $('newPeriod').value.trim() || 'صباحاً 7:00', lat: co ? co.lat : null, lng: co ? co.lng : null });
+    $('newPlace').value = ''; $('newCoords').value = ''; save(); renderPlaces(); renderChips(); drawMarkers(); toast('أُضيف الموقع');
+  });
+  $('impBtn').addEventListener('click', function () {
+    try {
+      var s = JSON.parse($('impText').value); if (!s || (!Array.isArray(s.places) && !Array.isArray(s.contests))) throw 0;
+      if (Array.isArray(s.places)) state.places = s.places.map(function (p) { return { name: p.name, period: p.period || 'صباحاً 7:00', lat: p.lat == null ? null : p.lat, lng: p.lng == null ? null : p.lng }; });
+      if (Array.isArray(s.contests)) state.contests = s.contests; if (s.nextGroup > 0) state.nextGroup = s.nextGroup; state.active = s.active || null;
+      var mm = Array.isArray(s.contests) && s.contests[0] && String(s.contests[0].group || '').match(/^(.*?)\d+$/); if (mm && mm[1]) state.prefix = mm[1]; else if (s.prefix) state.prefix = s.prefix;
+      save(); $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix; $('impText').value = ''; renderAll(); toast('تم الاستيراد');
+    } catch (e) { toast('النص غير صالح'); }
+  });
+
+  // ---------- log ----------
+  function renderLog() {
+    var box = $('logList'); box.innerHTML = '';
+    if (!state.contests.length) { box.innerHTML = '<div class="empty">لا توجد مسابقات بعد.</div>'; return; }
+    state.contests.forEach(function (c) {
+      var done = c.steps.filter(Boolean).length, it = document.createElement('div'); it.className = 'item' + (c.id === state.active ? ' active' : ''); it.dataset.id = c.id;
+      it.innerHTML = '<div class="r1"><div class="nm"><bdi>' + esc(c.group) + '</bdi> · ' + esc(c.area) + '</div><span class="chip ' + (c.sent ? 'good' : 'warn') + '">' + (c.sent ? 'أُرسلت' : 'لم تُرسل') + '</span></div>' +
+        '<div class="meta">' + esc(c.amount + ' ' + c.unit) + ' · <bdi>' + esc(c.quick) + '</bdi> · <bdi>' + esc(c.created) + '</bdi> · كباتن: ' + esc(c.drivers || '—') + ' · ' + done + '/' + STEPS.length + '</div>' +
+        '<div class="btns"><button class="btn small" data-act="open">فتح</button><button class="btn small danger" data-act="del">حذف</button></div>';
+      box.appendChild(it);
+    });
+  }
+  $('logList').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; var id = b.closest('.item').dataset.id;
+    if (b.dataset.act === 'open') { state.active = id; save(); renderAll(); showView('contest'); }
+    if (b.dataset.act === 'del' && confirm('حذف هذه المسابقة من السجل؟ (لا يؤثر على لوحة الإدارة)')) { state.contests = state.contests.filter(function (c) { return c.id !== id; }); if (state.active === id) state.active = state.contests.length ? state.contests[0].id : null; save(); renderAll(); }
+  });
+
+  // ---------- map ----------
+  var map = null, polyLayer, markerLayer, mapLoaded = false, timer = null, lastHex = [], known = {}, firstFit = true, wakeLock = null;
+  function ensureMap() {
+    if (map) return;
+    map = L.map('map').setView([31.9632, 35.9304], 12);
+    var esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/', topt = { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles © Esri' };
+    var base = L.tileLayer(esri + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', topt).addTo(map);
+    L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', topt).addTo(map);
+    var errs = 0; base.on('tileerror', function () { errs++; if (errs === 6) toast('تعذّر تحميل خريطة الأساس، الخلايا ما زالت تعمل.'); });
+    polyLayer = L.layerGroup().addTo(map); markerLayer = L.layerGroup().addTo(map); drawMarkers();
+    map.on('click', function (e) {
+      if (picking == null) return; var p = state.places[picking]; if (!p) { picking = null; updatePickBar(); return; }
+      p.lat = +e.latlng.lat.toFixed(6); p.lng = +e.latlng.lng.toFixed(6); var nm = p.name; picking = null; updatePickBar(); save(); renderPlaces(); renderChips(); drawMarkers(); toast('تم تحديد: ' + nm);
+    });
+  }
+  function updatePickBar() {
+    var b = $('pickBar'); if (picking == null) { b.hidden = true; return; }
+    b.hidden = false; b.innerHTML = '<span>المس مكان: ' + esc(state.places[picking].name) + '</span><button class="btn small" id="pickCancel">إلغاء</button>';
+    $('pickCancel').addEventListener('click', function () { picking = null; updatePickBar(); });
+  }
+  function drawMarkers() {
+    if (!markerLayer) return; markerLayer.clearLayers();
+    state.places.forEach(function (p) { if (p.lat == null) return;
+      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="lbl">' + esc(String(p.name).split(' - ')[0]) + '</div>', iconSize: [0, 0] }) }).addTo(markerLayer);
+      L.circle([p.lat, p.lng], { radius: 2000, color: '#043CA1', weight: 1, dashArray: '4 4', fill: false }).addTo(markerLayer); });
+  }
+  function drawHex(hx) {
+    polyLayer.clearLayers(); var bounds = [];
+    hx.forEach(function (h) {
+      var ring = h.boundary.coordinates[0].map(function (c) { return [c[1], c[0]]; }); ring.forEach(function (c) { bounds.push(c); });
+      var score = Number(h.score) || 0, col = scoreColor(score, h.state), isPeak = score >= settings.minScore;
+      L.polygon(ring, { color: isPeak ? '#292935' : col, weight: isPeak ? 3 : 1.2, opacity: .85, fillColor: col, fillOpacity: .4 }).addTo(polyLayer).bindPopup('<b>التقييم: ' + Math.round(score) + '</b>');
+    });
+    if (firstFit && bounds.length) { map.fitBounds(bounds, { padding: [10, 10] }); firstFit = false; }
+  }
+  function computePeaks(hx) {
+    var out = []; hx.forEach(function (h) { var s = Number(h.score) || 0; if (s < settings.minScore) return; var c = centroid(h.boundary.coordinates[0]); if (!c) return;
+      var near = nearestPlace(c, 2.5); out.push({ id: h.hexagonId, score: s, state: h.state, lat: c.lat, lng: c.lng, place: near ? near.place : null, km: near ? near.km : null }); });
+    return out.sort(function (a, b) { return b.score - a.score; });
+  }
+  function renderPeaks(peaks) {
+    var box = $('peaks'); box.innerHTML = ''; $('peakCount').textContent = peaks.length ? '(' + peaks.length + ')' : '';
+    if (!peaks.length) { box.innerHTML = '<div class="empty">لا توجد مناطق فوق ' + settings.minScore + ' الآن.</div>'; return; }
+    peaks.slice(0, 30).forEach(function (p, i) {
+      var it = document.createElement('div'); it.className = 'item';
+      it.innerHTML = '<div class="pk"><div><div class="nm">' + esc(p.place ? p.place.name : 'منطقة بلا اسم') + '</div><div class="meta"><bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi>' + (p.km != null ? ' · ' + p.km.toFixed(1) + ' كم' : '') + '</div></div>' +
+        '<span class="score" style="background:' + scoreColor(p.score, p.state) + ';color:' + (p.score > 70 ? '#fff' : '#292935') + '">' + Math.round(p.score) + '</span></div>' +
+        '<div class="btns"><button class="btn small" data-a="go" data-i="' + i + '">عرض</button><button class="btn small cta" data-a="prep" data-i="' + i + '">تجهيز مسابقة</button></div>';
+      box.appendChild(it);
+    }); box._peaks = peaks;
+  }
+  $('peaks').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return; var p = ($('peaks')._peaks || [])[+b.dataset.i]; if (!p) return;
+    if (b.dataset.a === 'go') { map.setView([p.lat, p.lng], 15); window.scrollTo(0, 0); }
+    if (b.dataset.a === 'prep') {
+      showView('contest'); $('area').value = p.place ? p.place.name : ''; $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint();
+      toast('مسابقة من الخريطة (تقييم ' + Math.round(p.score) + ')' + (p.place ? '' : ': اكتب اسم المنطقة')); if (!p.place) $('area').focus();
+    }
+  });
+  function alertNew(n) {
+    if (!settings.sound) return;
+    try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {}
+    try { var ctx = new (window.AudioContext || window.webkitAudioContext)(); [0, 0.35].forEach(function (off) { var o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; o.connect(g); g.connect(ctx.destination); g.gain.setValueAtTime(0.0001, ctx.currentTime + off); g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + off + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + off + 0.3); o.start(ctx.currentTime + off); o.stop(ctx.currentTime + off + 0.32); }); } catch (e) {}
+    toast('ذروة جديدة: ' + n);
+  }
+  async function initZones() {
+    var sel = $('zone');
+    try { var z = await Api.zones(); if (!z.length) z = [{ id: 'JO::Amman', name: 'Amman', city: 'Amman' }];
+      sel.innerHTML = z.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>'; }).join('');
+      if (!settings.zone) { var am = z.filter(function (x) { return x.city === 'Amman'; })[0] || z[0]; settings.zone = am.id; saveSettings(); } sel.value = settings.zone; }
+    catch (e) { sel.innerHTML = '<option value="' + esc(settings.zone || 'JO::Amman') + '">' + esc(settings.zone || 'JO::Amman') + '</option>'; if (!settings.zone) settings.zone = 'JO::Amman'; showBanner(errMsg(e)); }
+  }
+  function showBanner(t) { var b = $('banner'); if (!t) { b.hidden = true; return; } b.textContent = t; b.hidden = false; }
+  async function refreshMap(manual) {
+    if (!settings.zone) return; $('status').textContent = 'جارٍ التحديث…';
+    try { var hx = await Api.hexagons(settings.zone); showBanner(''); lastHex = hx; drawHex(hx); var peaks = computePeaks(hx); renderPeaks(peaks);
+      var fresh = peaks.filter(function (p) { return !known[p.id]; }); known = {}; peaks.forEach(function (p) { known[p.id] = 1; }); if (fresh.length && !manual) alertNew(fresh.length);
+      var d = new Date(); $('status').textContent = 'آخر تحديث ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + ' · ' + hx.length + ' خلية · ' + peaks.length + ' ذروة'; }
+    catch (e) { showBanner(errMsg(e)); $('status').textContent = 'فشل التحديث'; }
+  }
+  function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden && !$('v-map').hidden) refreshMap(false); }, settings.intervalSec * 1000); }
+  $('refresh').addEventListener('click', function () { refreshMap(true); });
+  $('zone').addEventListener('change', function () { settings.zone = this.value; saveSettings(); firstFit = true; refreshMap(true); });
+  $('minScore').addEventListener('change', function () { settings.minScore = +this.value; saveSettings(); if (lastHex.length) { drawHex(lastHex); var p = computePeaks(lastHex); renderPeaks(p); known = {}; p.forEach(function (x) { known[x.id] = 1; }); } });
+  $('sound').addEventListener('change', function () { settings.sound = this.checked; saveSettings(); if (this.checked) alertNew('اختبار'); });
+  $('wake').addEventListener('change', async function () {
+    settings.wake = this.checked; saveSettings();
+    try { if (this.checked && navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); else if (wakeLock) { await wakeLock.release(); wakeLock = null; } } catch (e) { toast('الجهاز لا يدعم إبقاء الشاشة'); }
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && settings.wake && navigator.wakeLock && !wakeLock) navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {}); if (!document.hidden && !$('v-map').hidden) refreshMap(true); });
+
+  function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
+  $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
+  renderSession(); renderAll();
+  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
+  window.__mobileReady = true;
+})();

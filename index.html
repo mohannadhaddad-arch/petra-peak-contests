@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#043CA1">
+<title>مسابقات الذروة | Petra Ride</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/logo.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="hdr">
+  <img class="logo" src="icons/logo.png" alt="Petra Ride">
+  <div class="grow">
+    <div class="ttl">مسابقات الذروة</div>
+    <div class="sub">Petra Ride · Supply &amp; Control Tower</div>
+  </div>
+  <button class="sess" id="sess" type="button">…</button>
+</header>
+
+<main>
+  <!-- CONTEST -->
+  <section id="v-contest" class="view">
+    <div class="card">
+      <h2>مسابقة جديدة</h2>
+      <label>مواقع ثابتة</label>
+      <div id="chips" class="chips"></div>
+      <label for="area">اسم المنطقة (Address)</label>
+      <input id="area" placeholder="اختر موقعاً أو اكتب اسماً">
+      <div class="row2">
+        <div><label for="coords">الإحداثيات</label><input id="coords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300"></div>
+        <div><label for="radius">نصف القطر (كم)</label><input id="radius" type="number" step="0.5" min="0.5" value="2" inputmode="decimal"></div>
+      </div>
+      <div id="coordHint" class="hint"></div>
+      <div class="row2">
+        <div><label for="amount">المكافأة</label><input id="amount" value="0.75" inputmode="decimal"></div>
+        <div><label for="unit">الوحدة</label><input id="unit" value="قرش"></div>
+      </div>
+      <div class="row2">
+        <div><label for="quick">مدة البقاء في القروب</label>
+          <select id="quick" dir="ltr"><option>15 min</option><option>30 min</option><option>45 min</option><option selected>1 hour</option><option>2 hours</option><option>4 hours</option><option>Never</option></select></div>
+        <div><label for="nextGroup">رقم القروب القادم</label><input id="nextGroup" type="number" min="1" value="4" inputmode="numeric"></div>
+      </div>
+      <label for="prefix">بادئة اسم القروب (تُحفظ في هذا الجهاز)</label>
+      <input id="prefix" dir="ltr" placeholder="مثال: Group">
+      <label for="cname">اسم المسابقة (اسم الشيت)</label>
+      <input id="cname" placeholder="يُولَّد تلقائياً">
+      <button class="btn primary block" id="create">إنشاء المسابقة</button>
+      <div class="hint" id="createHint"></div>
+    </div>
+
+    <div class="card" id="sendCard">
+      <h2>الإرسال <span class="hint" id="sendFor"></span></h2>
+      <div id="sendEmpty" class="empty">أنشئ مسابقة أو افتح واحدة من السجل.</div>
+      <div id="sendBox" hidden>
+        <div id="sendSummary" class="summary"></div>
+        <div class="row2">
+          <button class="btn" id="btnEstimate">فحص العدد</button>
+          <button class="btn cta" id="btnSend">إرسال المسابقة…</button>
+        </div>
+        <div id="estimateOut" class="hint"></div>
+        <div id="lastBox" class="lastbox" hidden></div>
+        <details class="texts"><summary>النصوص (للنسخ)</summary><div id="outBox" class="out"></div></details>
+        <div class="bar"><i id="barFill"></i></div>
+        <ul id="steps" class="steps"></ul>
+        <label for="drivers">عدد الكباتن (من الشيت)</label>
+        <input id="drivers" type="number" min="0" inputmode="numeric" placeholder="يُملأ تلقائياً بعد الإرسال">
+      </div>
+    </div>
+  </section>
+
+  <!-- MAP -->
+  <section id="v-map" class="view" hidden>
+    <div class="bar2">
+      <select id="zone"></select>
+      <select id="minScore"><option value="40">40+ وردي</option><option value="70" selected>70+ أحمر</option><option value="85">85+</option><option value="100">100+</option><option value="150">150+</option></select>
+      <button class="btn small" id="refresh">تحديث</button>
+    </div>
+    <div class="hint" id="status">…</div>
+    <div id="banner" class="banner" hidden></div>
+    <div class="mapwrap"><div id="map"></div><div id="pickBar" class="pickbar" hidden></div></div>
+    <div class="card">
+      <h2>مناطق الذروة الآن <span class="hint" id="peakCount"></span></h2>
+      <div id="peaks" class="list"></div>
+      <label class="chk"><input type="checkbox" id="sound" checked> صوت واهتزاز عند ذروة جديدة</label>
+      <label class="chk"><input type="checkbox" id="wake"> إبقاء الشاشة مضاءة (ليعمل التنبيه)</label>
+      <div class="hint">التنبيه يعمل والصفحة مفتوحة على الشاشة فقط.</div>
+    </div>
+  </section>
+
+  <!-- PLACES -->
+  <section id="v-places" class="view" hidden>
+    <div class="card">
+      <h2>المواقع الثابتة</h2>
+      <p class="hint">كل موقع يحتاج إحداثيات. اضغط «على الخريطة» ثم المس مكانه، أو اكتب lat, lng.</p>
+      <div id="placeList" class="list"></div>
+    </div>
+    <div class="card">
+      <h2>إضافة موقع</h2>
+      <label for="newPlace">اسم الموقع</label><input id="newPlace">
+      <label for="newCoords">الإحداثيات (اختياري)</label><input id="newCoords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300">
+      <label for="newPeriod">الفترة</label><input id="newPeriod" value="صباحاً 7:00">
+      <button class="btn primary block" id="addPlace">إضافة</button>
+    </div>
+    <div class="card">
+      <h2>استيراد من الإضافة</h2>
+      <p class="hint">من إضافة اللابتوب (تبويب السجل ← نسخة احتياطية) انسخ محتوى الملف والصقه هنا لنقل المواقع والسجل.</p>
+      <textarea id="impText" rows="4" dir="ltr" placeholder='{"places":[...],"contests":[...]}'></textarea>
+      <button class="btn block" id="impBtn">استيراد</button>
+    </div>
+  </section>
+
+  <!-- LOG -->
+  <section id="v-log" class="view" hidden>
+    <div class="card">
+      <h2>سجل المسابقات</h2>
+      <div id="logList" class="list"></div>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom" id="nav">
+  <button data-v="contest" class="on"><b>🏆</b>المسابقة</button>
+  <button data-v="map"><b>🗺️</b>الخريطة</button>
+  <button data-v="places"><b>📍</b>المواقع</button>
+  <button data-v="log"><b>🗒️</b>السجل</button>
+</nav>
+
+<!-- session sheet -->
+<div id="sessModal" class="modal" hidden>
+  <div class="dlg">
+    <div class="dhead">ربط الجلسة بلوحة الإدارة</div>
+    <div class="dbody">
+      <p id="sessState" class="count"></p>
+      <ol class="how">
+        <li>افتح <b>admin.riden.app</b> في Chrome على الجوال وسجّل الدخول.</li>
+        <li>اضغط على شريط العنوان واكتب اسم الإشارة المرجعية <b>بترا</b> (أنشئها مرة واحدة من الخطوات أدناه) واختر الاقتراح.</li>
+        <li>تنتقل لهذه الصفحة وهي مرتبطة بجلستك. الجلسة تنتهي بعد ساعة تقريباً، أعد الخطوتين وقتها.</li>
+      </ol>
+      <details>
+        <summary>إنشاء الإشارة المرجعية (مرة واحدة)</summary>
+        <ol class="how">
+          <li>اضغط «نسخ الكود».</li>
+          <li>احفظ أي صفحة كإشارة مرجعية باسم <b>بترا</b> (⋮ ← ☆).</li>
+          <li>افتح الإشارات (⋮ ← الإشارات المرجعية) ← اضغط مطولاً على «بترا» ← تعديل، ثم الصق الكود في خانة العنوان (URL) واحفظ.</li>
+        </ol>
+      </details>
+      <button class="btn primary block" id="copyBm">نسخ الكود</button>
+      <p class="hint">الجلسة تُنقل داخل رابط الصفحة فقط، ولا تُرسل لأي خادم غير لوحة الإدارة.</p>
+    </div>
+    <div class="dfoot"><button class="btn block" id="sessClose">إغلاق</button></div>
+  </div>
+</div>
+
+<!-- confirm dialog -->
+<div id="modal" class="modal" hidden>
+  <div class="dlg" role="dialog" aria-modal="true">
+    <div class="dhead">تأكيد إرسال المسابقة</div>
+    <div class="dbody">
+      <div id="dlgSummary" class="summary"></div>
+      <div id="dlgCount" class="count">جارٍ حساب عدد الكباتن…</div>
+      <div id="dlgWarn" class="warn"></div>
+      <div id="dlgMsg" class="dmsg"></div>
+    </div>
+    <div class="dfoot">
+      <button class="btn cta" id="dlgYes" disabled>نعم، أنا متأكد، أرسل</button>
+      <button class="btn" id="dlgNo">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="lib/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
