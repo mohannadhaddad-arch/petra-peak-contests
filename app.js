@@ -74,7 +74,9 @@
   setInterval(renderSession, 30000);
   var bookmarklet = function () {
     var host = location.origin + location.pathname;
-    return "javascript:(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}location.href='" + host + "#t='+encodeURIComponent(t)}catch(e){alert(e)}})()";
+    var code = "(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}location.href='" + host + "#t='+encodeURIComponent(t)}catch(e){alert(e)}})()";
+    // percent-encoded so the address has no spaces (some browsers refuse spaces in a bookmark address)
+    return 'javascript:' + encodeURIComponent(code).replace(/%21/g, '!').replace(/%7E/g, '~').replace(/%2A/g, '*').replace(/%27/g, "'").replace(/%28/g, '(').replace(/%29/g, ')');
   };
   $('sess').addEventListener('click', function () {
     var t = token();
