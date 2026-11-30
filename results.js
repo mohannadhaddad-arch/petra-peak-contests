@@ -108,7 +108,7 @@
       '<label for="resAmt">مبلغ التعويض لكل رحلة (دينار)</label><input id="resAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="اكتب المبلغ">' +
       '<div id="resTotal" class="hint"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
-      '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
+      '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn" id="resPrint" type="button" disabled>طباعة تقرير التعويضات</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="resYes" type="button">نعم، أنا متأكد، أنشئ التعويض</button><button class="btn" id="resNo" type="button">إلغاء</button></div></div></div>';
     while (d.firstChild) document.body.appendChild(d.firstChild);
@@ -117,6 +117,7 @@
     $('resAmt').addEventListener('input', renderTotal);
     $('resOne').addEventListener('change', renderTotal);
     $('resComp').addEventListener('click', onComp);
+    $('resPrint').addEventListener('click', function () { if (cur && !running) printReport([cur], function (t) { $('resProg').textContent = t; }).then(function () { $('resProg').textContent = ''; }); });
     $('resNo').addEventListener('click', function () { if (!running) $('resConfirm').hidden = true; });
     $('resYes').addEventListener('click', onYes);
   }
@@ -127,9 +128,9 @@
   }
   function renderStats() {
     var c = cur, r = c.res, box = $('resStats'), list = $('resList');
-    if (!r) { box.hidden = true; list.innerHTML = ''; $('resComp').disabled = true; renderTotal(); return; }
+    if (!r) { box.hidden = true; list.innerHTML = ''; $('resComp').disabled = true; $('resPrint').disabled = true; renderTotal(); return; }
     var left = todoTrips(c).length, done = doneCount(c);
-    box.hidden = false;
+    $('resPrint').disabled = !done; box.hidden = false;
     box.innerHTML = 'وصلت المسابقة إلى <b>' + r.reached + '</b> كابتن · أنجز <b>' + r.drivers + '</b> كابتن · <b>' + r.trips + '</b> رحلة في المنطقة' +
       (done ? '<br>عُوّض ' + done + ' رحلة' + (c.comp && c.comp.total ? ' (' + money(c.comp.total) + ' دينار)' : '') + ' · متبقٍ ' + left : '') +
       '<br><span style="font-weight:400;font-size:12px">حُسبت ' + hhmm(r.at) + ' · من ' + hhmm(r.from) + ' إلى ' + hhmm(r.to) + (r.failed ? ' · تعذّر فحص ' + r.failed + ' كابتن' : '') + '</span>';
@@ -185,7 +186,7 @@
       var it = p.items[i];
       try {
         var r = await env.api.createCompensation(buildPayload(c, it, p.amount), { confirmed: true });
-        c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate) }; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
+        c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate), amount: p.amount }; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
         ok++; streak = 0; await env.save(c);
       } catch (e) {
         fail++; streak++; errs.push(String((e && e.message) || e).slice(0, 120));
@@ -205,6 +206,69 @@
     finally { running = false; plan = null; $('resNo').disabled = false; $('resNo').textContent = 'إغلاق'; $('resYes').textContent = 'تم'; renderStats(); }
   }
 
+
+  // ---------- printable compensation report ----------
+  var STATE_AR = { APPROVED: 'معتمد', PENDING: 'قيد الاعتماد', REJECTED: 'مرفوض' };
+  function compRows(c) {
+    var done = doneMap(c), rows = [], dflt = c.comp && c.comp.last && c.comp.last.amount;
+    ((c.res && c.res.list) || []).forEach(function (x) {
+      var tr = x.t.filter(function (n) { return done[n]; }); if (!tr.length) return;
+      var amt = 0, own = 0;
+      tr.forEach(function (n) { var d = done[n]; if (d.existing) return; own++; amt += Number(d.amount != null ? d.amount : dflt) || 0; });
+      rows.push({ u: x.u, p: x.p, trips: tr, own: own, existing: tr.length - own, amount: Math.round(amt * 1000) / 1000 });
+    });
+    rows.sort(function (a, b) { return b.amount - a.amount; });
+    return rows;
+  }
+  function reportHTML(cs, states, now) {
+    states = states || {}; var grand = 0, grandTrips = 0, hasState = Object.keys(states).length > 0;
+    var secs = cs.map(function (c) {
+      var rows = compRows(c), tot = 0, trips = 0; rows.forEach(function (x) { tot += x.amount; trips += x.own; }); tot = Math.round(tot * 1000) / 1000; grand += tot; grandTrips += trips;
+      var r = c.res || {};
+      var body = rows.map(function (x, i) {
+        var sts = x.trips.map(function (n) { var s = states[n]; return s ? (STATE_AR[s] || s) : (hasState ? '—' : ''); });
+        var uniq = sts.filter(function (v, k) { return sts.indexOf(v) === k; }).join(' / ');
+        return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(x.p || '—') + '</td><td dir="ltr" class="tr">' + esc(x.trips.join(' ، ')) + '</td><td>' + x.own + (x.existing ? ' (+' + x.existing + ' سابقاً)' : '') + '</td><td>' + money(x.amount) + '</td>' + (hasState ? '<td>' + esc(uniq || '—') + '</td>' : '') + '</tr>';
+      }).join('');
+      return '<section><h2>' + esc(c.group || '') + ' · ' + esc(c.area || '') + '</h2>' +
+        '<div class="meta">أُرسلت: ' + esc(c.sent ? hhmm(c.sent.ts) : '—') + ' · نصف القطر ' + esc(c.radius) + ' كم · المكافأة المكتوبة ' + esc((c.amount || '') + ' ' + (c.unit || '')) + ' لكل رحلة مكتملة</div>' +
+        '<div class="kpis"><div><b>' + esc(r.reached == null ? '—' : r.reached) + '</b><span>كابتن وصلتهم المسابقة</span></div><div><b>' + esc(r.drivers == null ? '—' : r.drivers) + '</b><span>كابتن أنجز</span></div><div><b>' + esc(r.trips == null ? '—' : r.trips) + '</b><span>رحلة مؤهلة</span></div><div><b>' + trips + '</b><span>رحلة عُوّضت</span></div><div><b>' + money(tot) + '</b><span>دينار إجمالي التعويض</span></div></div>' +
+        '<table><tr><th>#</th><th>رقم الهاتف</th><th>أرقام الرحلات المعوَّضة</th><th>عدد</th><th>المبلغ (دينار)</th>' + (hasState ? '<th>الحالة في اللوحة</th>' : '') + '</tr>' + body + '<tr class="tot"><td colspan="3">الإجمالي</td><td>' + trips + '</td><td>' + money(tot) + '</td>' + (hasState ? '<td></td>' : '') + '</tr></table></section>';
+    }).join('');
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير تعويضات مسابقات الذروة</title><style>' +
+      '@page{size:A4;margin:14mm}body{font:13px "Segoe UI",Tahoma,Arial,sans-serif;color:#292935;margin:0}header{background:#043CA1;color:#fff;padding:14px 18px;border-bottom:5px solid #EC7C01}header h1{margin:0;font-size:20px}header div{opacity:.9;margin-top:4px}' +
+      'section{padding:12px 18px;page-break-inside:avoid}h2{font-size:16px;color:#043CA1;margin:8px 0 2px}.meta{color:#464555;margin-bottom:8px}.kpis{display:flex;gap:8px;margin:8px 0}.kpis div{flex:1;border:1px solid #D5DEF3;background:#F3F6FD;border-radius:8px;padding:6px;text-align:center}.kpis b{display:block;font-size:18px;color:#043CA1}.kpis span{font-size:11px;color:#464555}' +
+      'table{width:100%;border-collapse:collapse;margin-top:6px}th,td{border:1px solid #C9CDDA;padding:4px 6px;text-align:center}th{background:#E8EEFB}td.tr{font-size:11px;word-break:break-all}tr.tot td{font-weight:800;background:#FDEBD3}.grand{margin:14px 18px;padding:10px;border:2px solid #043CA1;border-radius:10px;font-size:15px;font-weight:800}.sign{display:flex;gap:40px;margin:30px 18px 10px}.sign div{flex:1;border-top:1px solid #292935;padding-top:6px;text-align:center}.foot{color:#777;font-size:11px;margin:6px 18px}' +
+      '@media print{.noprint{display:none}}</style></head><body><header><h1>تقرير تعويضات مسابقات الذروة</h1><div>Petra Ride · Supply &amp; Control Tower · أُعدّ في ' + esc(hhmm(now || Date.now())) + '</div></header>' +
+      '<div class="noprint" style="padding:8px 18px"><button onclick="window.print()" style="padding:8px 16px;font-size:14px">طباعة</button></div>' +
+      (secs || '<p style="padding:18px">لا توجد تعويضات مسجّلة.</p>') +
+      '<div class="grand">إجمالي كل المسابقات في هذا التقرير: ' + grandTrips + ' تعويض · ' + money(Math.round(grand * 1000) / 1000) + ' دينار</div>' +
+      '<div class="sign"><div>أعدّه</div><div>راجعه</div><div>اعتمده</div></div><div class="foot">النوع: Driver · Add · Driver Bonus. المبالغ بالدينار. «الحالة في اللوحة» من صفحة Compensations وقت إعداد التقرير.</div></body></html>';
+  }
+  async function loadStates(cs, onProgress) {
+    var items = [], states = {};
+    cs.forEach(function (c) { var d = doneMap(c); ((c.res && c.res.list) || []).forEach(function (x) { x.t.forEach(function (n) { if (d[n]) items.push({ u: x.u, n: n }); }); }); });
+    var done = 0;
+    await pool(items, 6, async function (it) {
+      try { var l = await env.api.compensationsForTrip(it.n), m = l.filter(function (z) { return z.type === 'DRIVER' && z.action === 'ADD' && z.external_id === it.u; })[0]; if (m && m.state) states[it.n] = m.state; }
+      catch (e) { /* leave empty */ }
+      done++; if (onProgress && (done % 10 === 0 || done === items.length)) onProgress('جلب حالة التعويضات من اللوحة: ' + done + ' / ' + items.length);
+    });
+    return states;
+  }
+  // opens the printable report in a new tab (the window is opened first, inside the click, so popups are not blocked)
+  async function printReport(cs, onProgress) {
+    var w = window.open('', '_blank'); if (!w) { env.toast('اسمح بالنوافذ المنبثقة لطباعة التقرير'); return false; }
+    try { w.document.write('<p style="font:16px Tahoma;padding:20px" dir="rtl">جارٍ تجهيز التقرير…</p>'); } catch (e) {}
+    var states = {}; try { states = await loadStates(cs, onProgress); } catch (e) { states = {}; }
+    var html = reportHTML(cs, states, Date.now());
+    w.document.open(); w.document.write(html); w.document.close();
+    setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500);
+    return true;
+  }
+  function withComp() { return env.getState().contests.filter(function (c) { return c.comp && doneCount(c) > 0 && c.res; }); }
+  async function printAll() { var cs = withComp(); if (!cs.length) { env.toast('لا توجد تعويضات مسجّلة بعد'); return; } return printReport(cs, function (t) { env.toast(t); }); }
+
   function open(id) {
     var c = env.getState().contests.filter(function (x) { return x.id === id; })[0];
     if (!c || !c.sent) { env.toast('هذه المسابقة لم تُرسل بعد'); return; }
@@ -213,5 +277,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
+  g.PKR = { printAll: printAll, reportHTML: reportHTML, compRows: compRows, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
 })(typeof self !== 'undefined' ? self : window);
