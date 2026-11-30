@@ -479,14 +479,49 @@
       L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="lbl">' + esc(String(p.name).split(' - ')[0]) + '</div>', iconSize: [0, 0] }) }).addTo(markerLayer);
       L.circle([p.lat, p.lng], { radius: 2000, color: '#043CA1', weight: 1, dashArray: '4 4', fill: false }).addTo(markerLayer); });
   }
+  var selectedHex = null, selectedHexId = null;
+  var HEXF = [['التقييم (Score)', 'score', 2], ['الحالة (State)', 'state'], ['معامل الطلب التاريخي', 'historicalDemandFactor', 2],
+    ['الطلبات النشطة', 'activeRequests'], ['الطلبات المقبولة', 'acceptedRequests'], ['نسبة غير المنفّذ', 'unfulfilledRatio', 3],
+    ['ضغط وقت الوصول (ETA stress)', 'etaStress', 3], ['السائقون المتاحون', 'availableDrivers'], ['السائقون غير المتاحين', 'unavailableDrivers'], ['وقت القياس', 'timestamp', 'time']];
+  function fmtHexVal(v, d) {
+    if (v == null || v === '') return '—';
+    if (d === 'time') { var t = new Date(v); return isNaN(t.getTime()) ? String(v) : t.toLocaleString('en-GB'); }
+    var n = Number(v); if (!isFinite(n) || typeof v === 'boolean') return String(v);
+    return Number.isInteger(n) ? String(n) : n.toFixed(d == null ? 2 : d);
+  }
+  function hexInfo(h) {
+    var c = centroid(h.boundary.coordinates[0]), pk = { lat: c.lat, lng: c.lng };
+    var near = nearestPlace(c, 2.5);
+    return { c: c, pk: pk, near: near, name: near ? near.place.name : (nameCache[nkey(pk)] || '') };
+  }
+  function renderHex() {
+    var h = selectedHex; if (!h) return; var i = hexInfo(h);
+    $('hexName').textContent = i.name || 'منطقة بلا اسم'; $('hexId').textContent = h.hexagonId || '';
+    $('hexRows').innerHTML = HEXF.map(function (f) { return '<div><b>' + esc(f[0]) + '</b><span dir="ltr">' + esc(fmtHexVal(h[f[1]], f[2])) + '</span></div>'; }).join('');
+  }
+  function showHex(h) {
+    selectedHex = h; selectedHexId = h.hexagonId; drawHex(lastHex); renderHex(); $('hexModal').hidden = false;
+    var i = hexInfo(h);
+    if (!i.near && nameCache[nkey(i.pk)] === undefined) {
+      Api.resolveName(i.c.lat, i.c.lng).then(function (nm) { nameCache[nkey(i.pk)] = nm || ''; LS.set('pk_names_v1', nameCache); if (selectedHexId === h.hexagonId) renderHex(); }).catch(function () {});
+    }
+  }
+  $('hexClose').addEventListener('click', function () { selectedHexId = null; selectedHex = null; $('hexModal').hidden = true; drawHex(lastHex); });
+  $('hexPrep').addEventListener('click', function () {
+    if (!selectedHex) return; var i = hexInfo(selectedHex); var nm = i.near ? i.near.place.name : (nameCache[nkey(i.pk)] || '');
+    $('hexModal').hidden = true; showView('contest'); $('area').value = nm; $('coords').value = i.c.lat.toFixed(5) + ', ' + i.c.lng.toFixed(5);
+    $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); updateMini(); toast('مسابقة من الخريطة (تقييم ' + Math.round(Number(selectedHex.score) || 0) + ')' + (nm ? '' : ': اكتب اسم المنطقة')); if (!nm) $('area').focus();
+  });
   function drawHex(hx) {
     polyLayer.clearLayers(); var bounds = [];
     hx.forEach(function (h) {
       var ring = h.boundary.coordinates[0].map(function (c) { return [c[1], c[0]]; }); ring.forEach(function (c) { bounds.push(c); });
       var score = Number(h.score) || 0, col = scoreColor(score, h.state), isPeak = score >= settings.minScore;
-      L.polygon(ring, { color: isPeak ? '#292935' : col, weight: isPeak ? 3 : 1.2, opacity: .85, fillColor: col, fillOpacity: .4 }).addTo(polyLayer).bindPopup('<b>التقييم: ' + Math.round(score) + '</b>');
+      var isSel = h.hexagonId === selectedHexId;
+      L.polygon(ring, { color: isSel ? '#EC7C01' : (isPeak ? '#292935' : col), weight: isSel ? 5 : (isPeak ? 3 : 1.2), opacity: .9, fillColor: col, fillOpacity: .4 }).addTo(polyLayer).on('click', function () { showHex(h); });
     });
     if (firstFit && bounds.length) { map.fitBounds(bounds, { padding: [10, 10] }); firstFit = false; }
+    if (selectedHexId) { var nh = hx.filter(function (x) { return x.hexagonId === selectedHexId; })[0]; if (nh) { selectedHex = nh; renderHex(); } }
   }
   function computePeaks(hx) {
     var out = []; hx.forEach(function (h) { var s = Number(h.score) || 0; if (s < settings.minScore) return; var c = centroid(h.boundary.coordinates[0]); if (!c) return;
