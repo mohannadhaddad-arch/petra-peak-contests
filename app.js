@@ -152,6 +152,31 @@
     last: async function () { var j = await call('GET', '/driver-location-campaigns/last'); return (j && j.data) || null; }
   };
 
+
+  Api.groupUsers = async function (groupId) {
+    var out = [], page = 1;
+    for (;;) {
+      var j = await call('GET', '/groups/' + encodeURIComponent(groupId) + '/users', { params: { page: page, perPage: 500 } });
+      var d = (j && j.data && j.data.data) || {}, us = d.users || [];
+      us.forEach(function (u) { out.push({ id: u.id, ext: String(u.external_id || ''), phone: u.phone_number || '' }); });
+      if (!us.length || out.length >= (d.total || 0) || page > 40) break; page++;
+    }
+    return out;
+  };
+  Api.driverTrips = async function (ext, fromIso, toIso) {
+    var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};
+    return (d.trips || []).map(function (t) { var pk = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { number: String(t.number), createdAt: t.createdAt, lat: Number(pk.latitude), lng: Number(pk.longitude), driverId: t.driver && t.driver.id }; });
+  };
+  Api.compensationsForTrip = async function (tripNumber) {
+    var j = await call('GET', '/compensations/', { params: { tripId: String(tripNumber), size: 20 } });
+    return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; });
+  };
+  // real compensation (same call as the dashboard's Create Compensation form); only with confirmed:true
+  Api.createCompensation = async function (payload, guard) {
+    if (!guard || guard.confirmed !== true) throw new Error('التعويض يحتاج تأكيداً من المستخدم');
+    var j = await call('POST', '/compensations/', { body: payload }); return (j && j.data) || j;
+  };
+
   // ---- names from the dashboard: the area of a point, and search by name ----
   function pickName(o, depth) {
     depth = depth || 0; if (o == null || depth > 3) return null;
@@ -340,7 +365,7 @@
   function renderSend() {
     var c = cur(); $('sendEmpty').hidden = !!c; $('sendBox').hidden = !c; $('sendFor').textContent = c ? '— ' + c.group + ' · ' + c.area : '';
     if (!c) return;
-    $('sendSummary').innerHTML = summaryHTML(c); $('btnSend').textContent = c.sent ? 'إعادة إرسال…' : 'إرسال المسابقة…';
+    $('sendSummary').innerHTML = summaryHTML(c); $('btnSend').textContent = c.sent ? 'إعادة إرسال…' : 'إرسال المسابقة…'; $('btnRes').hidden = !c.sent;
     $('estimateOut').textContent = c.sent ? 'أُرسلت بتاريخ ' + c.sent.at + (c.sent.total != null ? ' · عدد الكباتن المقدّر ' + c.sent.total : '') + (c.sent.before ? '\n' + PKI.impactText(c) : '') : '';
     var box = $('outBox'); box.innerHTML = ''; var t = texts(c);
     box.appendChild(field('Group name = Group description', c.group)); box.appendChild(field('Address', c.area));
@@ -373,6 +398,7 @@
 
   var busy = false, dlg = { c: null, est: null }, pollTimer = null;
   $('btnSend').addEventListener('click', function () { openConfirm(cur()); });
+  $('btnRes').addEventListener('click', function () { var c = cur(); if (c) PKR.open(c.id); });
   async function openConfirm(c) {
     if (!c || busy) return; var bad = validate(c); if (bad) { toast(bad); return; }
     dlg.c = c; dlg.est = null; dlg.ready = false; dlg.guard = PKI.guard(state, c, settings, Date.now());
@@ -471,12 +497,13 @@
       var done = c.steps.filter(Boolean).length, it = document.createElement('div'); it.className = 'item' + (c.id === state.active ? ' active' : ''); it.dataset.id = c.id;
       it.innerHTML = '<div class="r1"><div class="nm"><bdi>' + esc(c.group) + '</bdi> · ' + esc(c.area) + '</div><span class="chip ' + (c.sent ? 'good' : 'warn') + '">' + (c.sent ? 'أُرسلت' : 'لم تُرسل') + '</span></div>' +
         '<div class="meta">' + esc(c.amount + ' ' + c.unit) + ' · <bdi>' + esc(c.quick) + '</bdi> · <bdi>' + esc(c.created) + '</bdi> · كباتن: ' + esc(c.drivers || '—') + ' · ' + done + '/' + STEPS.length + '</div>' + (c.sent && c.sent.before ? '<div class="impact">' + esc(PKI.impactText(c)) + '</div>' : '') +
-        '<div class="btns"><button class="btn small" data-act="open">فتح</button><button class="btn small danger" data-act="del">حذف</button></div>';
+        (c.res ? '<div class="impact">' + esc(PKR.summaryText(c)) + '</div>' : '') + '<div class="btns"><button class="btn small" data-act="open">فتح</button>' + (c.sent ? '<button class="btn small" data-act="res">النتائج والتعويض</button>' : '') + '<button class="btn small danger" data-act="del">حذف</button></div>';
       box.appendChild(it);
     });
   }
   $('logList').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; var id = b.closest('.item').dataset.id;
+    if (b.dataset.act === 'res') { PKR.open(id); return; }
     if (b.dataset.act === 'open') { state.active = id; save(); renderAll(); showView('contest'); }
     if (b.dataset.act === 'del' && confirm('حذف هذه المسابقة من السجل؟ (لا يؤثر على لوحة الإدارة)')) { state.contests = state.contests.filter(function (c) { return c.id !== id; }); if (state.active === id) state.active = state.contests.length ? state.contests[0].id : null; save(); renderAll(); }
   });
@@ -733,6 +760,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
+  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   askSync(800);
