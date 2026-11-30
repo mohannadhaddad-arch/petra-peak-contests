@@ -501,7 +501,7 @@
       box.appendChild(it);
     });
   }
-  $('expComp').addEventListener('click', function () { PKR.printAll(); });
+  $('expCompX').addEventListener('click', function () { PKR.pick(); });
   $('logList').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; var id = b.closest('.item').dataset.id;
     if (b.dataset.act === 'res') { PKR.open(id); return; }

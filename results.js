@@ -108,7 +108,9 @@
       '<label for="resAmt">مبلغ التعويض لكل رحلة (دينار)</label><input id="resAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="اكتب المبلغ">' +
       '<div id="resTotal" class="hint"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
-      '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn" id="resPrint" type="button" disabled>طباعة تقرير التعويضات</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
+      '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn cta" id="resXlsx" type="button" disabled>تنزيل التقرير Excel</button><button class="btn" id="resPrint" type="button" disabled>طباعة التقرير</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
+      '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات</div><div class="dbody"><div class="hint" style="margin:0 0 6px">اختر مسابقة واحدة أو أكثر أو الكل:</div><div id="pkList" class="resBox" style="max-height:320px"></div><div id="pkMsg" class="dmsg"></div></div>' +
+      '<div class="dfoot"><button class="btn cta" id="pkXlsx" type="button">تنزيل Excel</button><button class="btn" id="pkPrint" type="button">طباعة</button><button class="btn" id="pkAll" type="button">تحديد الكل</button><button class="btn" id="pkClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="resYes" type="button">نعم، أنا متأكد، أنشئ التعويض</button><button class="btn" id="resNo" type="button">إلغاء</button></div></div></div>';
     while (d.firstChild) document.body.appendChild(d.firstChild);
@@ -117,7 +119,12 @@
     $('resAmt').addEventListener('input', renderTotal);
     $('resOne').addEventListener('change', renderTotal);
     $('resComp').addEventListener('click', onComp);
+    $('resXlsx').addEventListener('click', function () { if (cur && !running) { $('resProg').textContent = 'جارٍ تجهيز ملف Excel…'; exportXlsx([cur], stampName('Compensations_' + (cur.group || 'contest')), function (t) { $('resProg').textContent = t; }).then(function () { $('resProg').textContent = ''; }); } });
     $('resPrint').addEventListener('click', function () { if (cur && !running) printReport([cur], function (t) { $('resProg').textContent = t; }).then(function () { $('resProg').textContent = ''; }); });
+    $('pkClose').addEventListener('click', function () { $('resPick').hidden = true; });
+    $('pkAll').addEventListener('click', onPkAll);
+    $('pkXlsx').addEventListener('click', onPkXlsx);
+    $('pkPrint').addEventListener('click', onPkPrint);
     $('resNo').addEventListener('click', function () { if (!running) $('resConfirm').hidden = true; });
     $('resYes').addEventListener('click', onYes);
   }
@@ -128,9 +135,9 @@
   }
   function renderStats() {
     var c = cur, r = c.res, box = $('resStats'), list = $('resList');
-    if (!r) { box.hidden = true; list.innerHTML = ''; $('resComp').disabled = true; $('resPrint').disabled = true; renderTotal(); return; }
+    if (!r) { box.hidden = true; list.innerHTML = ''; $('resComp').disabled = true; $('resPrint').disabled = true; $('resXlsx').disabled = true; renderTotal(); return; }
     var left = todoTrips(c).length, done = doneCount(c);
-    $('resPrint').disabled = !done; box.hidden = false;
+    $('resPrint').disabled = !done; $('resXlsx').disabled = !done; box.hidden = false;
     box.innerHTML = 'وصلت المسابقة إلى <b>' + r.reached + '</b> كابتن · أنجز <b>' + r.drivers + '</b> كابتن · <b>' + r.trips + '</b> رحلة في المنطقة' +
       (done ? '<br>عُوّض ' + done + ' رحلة' + (c.comp && c.comp.total ? ' (' + money(c.comp.total) + ' دينار)' : '') + ' · متبقٍ ' + left : '') +
       '<br><span style="font-weight:400;font-size:12px">حُسبت ' + hhmm(r.at) + ' · من ' + hhmm(r.from) + ' إلى ' + hhmm(r.to) + (r.failed ? ' · تعذّر فحص ' + r.failed + ' كابتن' : '') + '</span>';
@@ -267,7 +274,131 @@
     return true;
   }
   function withComp() { return env.getState().contests.filter(function (c) { return c.comp && doneCount(c) > 0 && c.res; }); }
-  async function printAll() { var cs = withComp(); if (!cs.length) { env.toast('لا توجد تعويضات مسجّلة بعد'); return; } return printReport(cs, function (t) { env.toast(t); }); }
+  function printAll() { pick(); }
+
+
+  // ---------- Excel (.xlsx) report: tiny zip + SpreadsheetML writer, no libraries ----------
+  var CRC_T = null;
+  function crc32(u8) {
+    if (!CRC_T) { CRC_T = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; } }
+    var crc = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 255] ^ (crc >>> 8); return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipStore(files) {
+    var enc = new TextEncoder(), parts = [], central = [], offset = 0;
+    function u16(v) { return [v & 255, (v >> 8) & 255]; } function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+    files.forEach(function (f) {
+      var name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
+      var lh = [].concat(u32(0x04034b50), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0));
+      parts.push(new Uint8Array(lh), name, data);
+      central.push({ name: name, crc: crc, size: data.length, off: offset }); offset += lh.length + name.length + data.length;
+    });
+    var cdStart = offset, cdSize = 0;
+    central.forEach(function (c) {
+      var h = [].concat(u32(0x02014b50), u16(20), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(c.crc), u32(c.size), u32(c.size), u16(c.name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(c.off));
+      parts.push(new Uint8Array(h), c.name); cdSize += h.length + c.name.length;
+    });
+    parts.push(new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(central.length), u16(central.length), u32(cdSize), u32(cdStart), u16(0))));
+    var total = 0; parts.forEach(function (p) { total += p.length; }); var out = new Uint8Array(total), pos = 0; parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+  function xe(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (m) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]; }).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ''); }
+  function colName(i) { var s = ''; i++; while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+  // rows: array of arrays; a cell is a string, a number, or {v, s} with style 1 header / 2 amount / 3 bold total
+  function sheetXml(rows, widths) {
+    var x = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="16"/><cols>' +
+      widths.map(function (w, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join('') + '</cols><sheetData>';
+    rows.forEach(function (r, ri) {
+      x += '<row r="' + (ri + 1) + '">';
+      r.forEach(function (cell, ci) {
+        var v = cell, s = 0; if (cell && typeof cell === 'object') { v = cell.v; s = cell.s || 0; }
+        var ref = colName(ci) + (ri + 1), sa = s ? ' s="' + s + '"' : '';
+        if (v === '' || v == null) x += '<c r="' + ref + '"' + sa + '/>';
+        else if (typeof v === 'number') x += '<c r="' + ref + '"' + sa + '><v>' + v + '</v></c>';
+        else x += '<c r="' + ref + '"' + sa + ' t="inlineStr"><is><t xml:space="preserve">' + xe(v) + '</t></is></c>';
+      });
+      x += '</row>';
+    });
+    return x + '</sheetData><pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/></worksheet>';
+  }
+  var STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"/></numFmts>' +
+    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF043CA1"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFDEBD3"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  function tstamp(ts) { if (!ts) return ''; var d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function xlsxBytes(cs, states, now) {
+    states = states || {};
+    var H = function (t) { return { v: t, s: 1 }; };
+    var detail = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('رقم الرحلة'), H('المبلغ (دينار)'), H('وقت التعويض'), H('الحالة في اللوحة'), H('ملاحظة')]];
+    var summary = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('نصف القطر (كم)'), H('المكافأة المكتوبة'), H('كباتن وصلتهم المسابقة'), H('كباتن أنجزوا'), H('رحلات مؤهلة'), H('رحلات عُوّضت'), H('إجمالي التعويض (دينار)')]];
+    var gTrips = 0, gTot = 0;
+    cs.forEach(function (c) {
+      var done = doneMap(c), dflt = c.comp && c.comp.last && c.comp.last.amount, r = c.res || {}, tot = 0, n = 0;
+      ((r.list) || []).forEach(function (x) {
+        x.t.forEach(function (t) {
+          var d = done[t]; if (!d) return; var amt = d.existing ? 0 : (Number(d.amount != null ? d.amount : dflt) || 0);
+          if (!d.existing) { tot += amt; n++; }
+          var st = states[t] ? (STATE_AR[states[t]] || states[t]) : '';
+          detail.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), x.p || '', String(t), d.existing ? '' : { v: amt, s: 2 }, tstamp(d.at), st, d.existing ? 'عُوّضت سابقاً (لم تُحتسب هنا)' : '']);
+        });
+      });
+      tot = Math.round(tot * 1000) / 1000; gTrips += n; gTot += tot;
+      summary.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), Number(c.radius) || '', (c.amount || '') + ' ' + (c.unit || ''), r.reached == null ? '' : r.reached, r.drivers == null ? '' : r.drivers, r.trips == null ? '' : r.trips, n, { v: tot, s: 2 }]);
+    });
+    gTot = Math.round(gTot * 1000) / 1000;
+    summary.push([{ v: 'الإجمالي', s: 3 }, '', '', '', '', '', '', '', { v: gTrips, s: 3 }, { v: gTot, s: 3 }]);
+    detail.push([{ v: 'الإجمالي', s: 3 }, '', '', '', { v: gTrips + ' رحلة', s: 3 }, { v: gTot, s: 3 }, '', '', '']);
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>';
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+    var wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="التعويضات" sheetId="1" r:id="rId1"/><sheet name="الملخص" sheetId="2" r:id="rId2"/></sheets></workbook>';
+    var wbr = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+    return zipStore([{ name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rels }, { name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: wbr }, { name: 'xl/styles.xml', data: STYLES },
+      { name: 'xl/worksheets/sheet1.xml', data: sheetXml(detail, [14, 22, 17, 17, 16, 14, 17, 16, 30]) }, { name: 'xl/worksheets/sheet2.xml', data: sheetXml(summary, [14, 22, 17, 12, 16, 16, 12, 12, 12, 16]) }]);
+  }
+  function downloadBytes(bytes, name, type) {
+    var blob = new Blob([bytes], { type: type }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  async function exportXlsx(cs, name, onProgress) {
+    var states = {}; try { states = await loadStates(cs, onProgress); } catch (e) { states = {}; }
+    downloadBytes(xlsxBytes(cs, states, Date.now()), name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }
+  function stampName(prefix) { var d = new Date(); return prefix + '_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.xlsx'; }
+  function xlsxAll() { pick(); }
+
+
+  // ---------- choose which contests go into the report ----------
+  function pkSent() { return env.getState().contests.filter(function (c) { return c.sent; }); }
+  function pkChosen() {
+    var ids = {}; [].forEach.call($('pkList').querySelectorAll('input[type=checkbox]'), function (b) { if (b.checked) ids[b.dataset.id] = 1; });
+    return pkSent().filter(function (c) { return ids[c.id]; });
+  }
+  function pick() {
+    build(); var cs = pkSent(), box = $('pkList'); $('pkMsg').textContent = ''; $('pkMsg').className = 'dmsg';
+    if (!cs.length) { env.toast('لا توجد مسابقات مُرسلة بعد'); return; }
+    box.innerHTML = cs.map(function (c) {
+      var n = doneCount(c), tag = n ? 'عُوّض ' + n + ' رحلة' : (c.res ? 'بدون تعويض بعد' : 'لم تُحسب النتائج');
+      return '<label style="display:flex;gap:8px;align-items:center;padding:7px 8px;border-bottom:1px dashed #E3E2E9;cursor:pointer"><input type="checkbox" data-id="' + esc(c.id) + '"' + (n ? ' checked' : '') + ' style="width:auto"><span style="flex:1"><b>' + esc(c.group || '') + '</b> · ' + esc(c.area || '') + '<br><small style="color:#464555">' + esc(c.sent ? hhmm(c.sent.ts) : '') + ' · ' + esc(tag) + '</small></span></label>';
+    }).join('');
+    $('pkAll').textContent = 'تحديد الكل'; $('resPick').hidden = false;
+  }
+  function onPkAll() {
+    var boxes = [].slice.call($('pkList').querySelectorAll('input[type=checkbox]')), allOn = boxes.every(function (b) { return b.checked; });
+    boxes.forEach(function (b) { b.checked = !allOn; }); $('pkAll').textContent = allOn ? 'تحديد الكل' : 'إلغاء التحديد';
+  }
+  async function onPkXlsx() {
+    var cs = pkChosen(); if (!cs.length) { $('pkMsg').className = 'dmsg err'; $('pkMsg').textContent = 'اختر مسابقة واحدة على الأقل.'; return; }
+    if (running) return; running = true; $('pkXlsx').disabled = true; $('pkMsg').className = 'dmsg'; $('pkMsg').textContent = 'جارٍ تجهيز ملف Excel…';
+    try { await exportXlsx(cs, cs.length === 1 ? stampName('Compensations_' + (cs[0].group || 'contest')) : stampName('Compensations_' + cs.length + '_contests'), function (t) { $('pkMsg').textContent = t; }); $('pkMsg').className = 'dmsg ok'; $('pkMsg').textContent = 'تم تنزيل الملف (' + cs.length + ' مسابقة).'; }
+    catch (e) { $('pkMsg').className = 'dmsg err'; $('pkMsg').textContent = 'تعذّر التنزيل: ' + ((e && e.message) || e); }
+    finally { running = false; $('pkXlsx').disabled = false; }
+  }
+  function onPkPrint() {
+    var cs = pkChosen(); if (!cs.length) { $('pkMsg').className = 'dmsg err'; $('pkMsg').textContent = 'اختر مسابقة واحدة على الأقل.'; return; }
+    printReport(cs, function (t) { $('pkMsg').className = 'dmsg'; $('pkMsg').textContent = t; }).then(function () { $('pkMsg').textContent = ''; });
+  }
 
   function open(id) {
     var c = env.getState().contests.filter(function (x) { return x.id === id; })[0];
@@ -277,5 +408,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { printAll: printAll, reportHTML: reportHTML, compRows: compRows, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
+  g.PKR = { pick: pick, xlsxAll: xlsxAll, xlsxBytes: xlsxBytes, printAll: printAll, reportHTML: reportHTML, compRows: compRows, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
 })(typeof self !== 'undefined' ? self : window);
