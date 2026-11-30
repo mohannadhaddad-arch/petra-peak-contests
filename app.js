@@ -151,6 +151,63 @@
     last: async function () { var j = await call('GET', '/driver-location-campaigns/last'); return (j && j.data) || null; }
   };
 
+  // ---- names from the dashboard: the area of a point, and search by name ----
+  function pickName(o, depth) {
+    depth = depth || 0; if (o == null || depth > 3) return null;
+    if (typeof o === 'string') return o.trim() || null;
+    if (typeof o !== 'object') return null;
+    var keys = ['nameAr', 'name_ar', 'arabicName', 'arName', 'name', 'subDistrictName', 'displayName', 'englishName', 'nameEn', 'name_en', 'label', 'title', 'text'];
+    for (var i = 0; i < keys.length; i++) {
+      var v = o[keys[i]]; if (v == null) continue;
+      if (typeof v === 'string' && v.trim()) return v.trim();
+      if (typeof v === 'object') { var r = v.ar || v.en || v.text || pickName(v, depth + 1); if (r) return String(r).trim(); }
+    }
+    var ks = Object.keys(o);
+    for (var k = 0; k < ks.length; k++) { if (o[ks[k]] && typeof o[ks[k]] === 'object') { var rr = pickName(o[ks[k]], depth + 1); if (rr) return rr; } }
+    return null;
+  }
+  function normPlace(p) {
+    var name = (p.displayName && (p.displayName.text || p.displayName)) || p.name || p.formattedAddress || p.formatted_address || '';
+    var addr = p.formattedAddress || p.formatted_address || p.vicinity || '';
+    var loc = p.location || (p.geometry && p.geometry.location) || p;
+    var lat = loc.latitude != null ? loc.latitude : loc.lat, lng = loc.longitude != null ? loc.longitude : loc.lng;
+    if (typeof lat === 'function') lat = lat.call(loc); if (typeof lng === 'function') lng = lng.call(loc);
+    return { name: String(name || ''), address: String(addr || ''), lat: Number(lat), lng: Number(lng) };
+  }
+  Api.resolveName = async function (lat, lng) { var j = await call('GET', '/zones/resolve-sub-district', { params: { lat: String(lat), lng: String(lng) } }); return pickName(j && j.data) || ''; };
+  Api.search = async function (q) {
+    var j = await call('GET', '/google/search/' + encodeURIComponent(q)); var arr = (j && j.data && j.data.places) || [];
+    return arr.map(normPlace).filter(function (p) { return p.name && isFinite(p.lat) && isFinite(p.lng); });
+  };
+  var nameCache = LS.get('pk_names_v1', {});
+  function nkey(p) { return p.lat.toFixed(3) + ',' + p.lng.toFixed(3); }
+  function showResults(box, items, onPick) {
+    box.innerHTML = '';
+    if (!items.length) { box.innerHTML = '<div class="empty">لا توجد نتائج. جرّب اسماً آخر أو أدخل الإحداثيات يدوياً.</div>'; return; }
+    items.slice(0, 6).forEach(function (p) {
+      var it = document.createElement('div'); it.className = 'item';
+      it.innerHTML = '<div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.address) + ' · <bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi></div><div class="btns"><button class="btn small cta" type="button">اختيار</button></div>';
+      it.querySelector('button').addEventListener('click', function () { onPick(p); box.innerHTML = ''; });
+      box.appendChild(it);
+    });
+  }
+  async function searchTo(q, box, onPick) {
+    if (!q) { toast('اكتب الاسم أولاً'); return; }
+    box.innerHTML = '<div class="empty">جارٍ البحث…</div>';
+    try { showResults(box, await Api.search(q), onPick); } catch (e) { box.innerHTML = '<div class="empty">' + esc(errMsg(e)) + '</div>'; }
+  }
+  $('locate').addEventListener('click', function () {
+    searchTo($('area').value.trim(), $('locResults'), function (p) {
+      $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); if (!$('area').value.trim()) $('area').value = p.name;
+      renderChips(); updateCoordHint(); updateMini(); toast('تم تحديد الموقع');
+    });
+  });
+  $('findPlace').addEventListener('click', function () {
+    searchTo($('newPlace').value.trim(), $('placeResults'), function (p) {
+      if (!$('newPlace').value.trim()) $('newPlace').value = p.name; $('newCoords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); toast('تم تحديد الموقع، اضغط «إضافة»');
+    });
+  });
+
   // ---------- navigation ----------
   function showView(v) {
     ['contest', 'map', 'places', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
@@ -169,7 +226,7 @@
   function updateHint() { $('createHint').innerHTML = 'القروب القادم: <bdi>' + esc(state.prefix || 'Group') + state.nextGroup + '</bdi>'; }
   function updateCoordHint() {
     var co = parseCoords($('coords').value);
-    $('coordHint').innerHTML = (!$('area').value.trim() || co) ? '' : '<span style="color:#C70010;font-weight:700">أدخل الإحداثيات (أو حدّدها من تبويب المواقع) لتتمكن من الإرسال.</span>';
+    $('coordHint').innerHTML = (!$('area').value.trim() || co) ? '' : '<span style="color:#C70010;font-weight:700">اضغط «تحديد الموقع من الاسم» (في تفاصيل إضافية) أو المس الخريطة الصغيرة لتتمكن من الإرسال.</span>';
   }
   function renderChips() {
     var box = $('chips'); box.innerHTML = '';
@@ -194,7 +251,7 @@
     var co = parseCoords($('coords').value), radius = parseFloat($('radius').value) || 2;
     if (!area) { toast('اختر موقعاً من الأزرار أو اكتب اسم المنطقة'); openAdv(); return null; }
     if (!amount) { toast('اكتب المبلغ'); return null; }
-    if (requireCoords && !co) { toast('الموقع بلا إحداثيات: المس الخريطة الصغيرة لتحديده'); return null; }
+    if (requireCoords && !co) { toast('الموقع بلا إحداثيات: المس الخريطة الصغيرة أو اضغط «تحديد الموقع من الاسم»'); return null; }
     var num = parseInt($('nextGroup').value, 10); if (!(num > 0)) num = state.nextGroup;
     var c = { id: 'c' + Date.now(), group: (($('prefix').value.trim() || state.prefix || 'Group')) + num, area: area, amount: amount, unit: unit || 'قرش', quick: $('quick').value, name: safeName($('cname').value.trim() || defaultName()),
       lat: co ? co.lat : null, lng: co ? co.lng : null, radius: radius, created: stamp(new Date()), drivers: '', steps: STEPS.map(function () { return false; }), sent: null };
@@ -351,6 +408,7 @@
   });
   $('addPlace').addEventListener('click', function () {
     var n = $('newPlace').value.trim(), co = parseCoords($('newCoords').value); if (!n) { toast('اكتب اسم الموقع'); return; }
+    if (!co) { $('findPlace').click(); toast('اختر الموقع من النتائج ثم اضغط «إضافة»'); return; }
     if (state.places.some(function (p) { return p.name === n; })) { toast('الموقع موجود'); return; }
     state.places.push({ name: n, period: $('newPeriod').value.trim() || 'صباحاً 7:00', lat: co ? co.lat : null, lng: co ? co.lng : null });
     $('newPlace').value = ''; $('newCoords').value = ''; save(); renderPlaces(); renderChips(); drawMarkers(); toast('أُضيف الموقع');
@@ -420,7 +478,7 @@
   }
   function computePeaks(hx) {
     var out = []; hx.forEach(function (h) { var s = Number(h.score) || 0; if (s < settings.minScore) return; var c = centroid(h.boundary.coordinates[0]); if (!c) return;
-      var near = nearestPlace(c, 2.5); out.push({ id: h.hexagonId, score: s, state: h.state, lat: c.lat, lng: c.lng, place: near ? near.place : null, km: near ? near.km : null }); });
+      var near = nearestPlace(c, 2.5); var pk = { id: h.hexagonId, score: s, state: h.state, lat: c.lat, lng: c.lng, place: near ? near.place : null, km: near ? near.km : null }; pk.rname = nameCache[nkey(pk)]; out.push(pk); });
     return out.sort(function (a, b) { return b.score - a.score; });
   }
   function renderPeaks(peaks) {
@@ -428,18 +486,31 @@
     if (!peaks.length) { box.innerHTML = '<div class="empty">لا توجد مناطق فوق ' + settings.minScore + ' الآن.</div>'; return; }
     peaks.slice(0, 30).forEach(function (p, i) {
       var it = document.createElement('div'); it.className = 'item';
-      it.innerHTML = '<div class="pk"><div><div class="nm">' + esc(p.place ? p.place.name : 'منطقة بلا اسم') + '</div><div class="meta"><bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi>' + (p.km != null ? ' · ' + p.km.toFixed(1) + ' كم' : '') + '</div></div>' +
+      it.innerHTML = '<div class="pk"><div><div class="nm">' + esc(p.place ? p.place.name : (p.rname ? p.rname : (p.rname === undefined ? 'جارٍ تحديد المنطقة…' : 'منطقة بلا اسم'))) + '</div><div class="meta"><bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi>' + (p.km != null ? ' · ' + p.km.toFixed(1) + ' كم' : '') + '</div></div>' +
         '<span class="score" style="background:' + scoreColor(p.score, p.state) + ';color:' + (p.score > 70 ? '#fff' : '#292935') + '">' + Math.round(p.score) + '</span></div>' +
         '<div class="btns"><button class="btn small" data-a="go" data-i="' + i + '">عرض</button><button class="btn small cta" data-a="prep" data-i="' + i + '">تجهيز مسابقة</button></div>';
       box.appendChild(it);
     }); box._peaks = peaks;
   }
+  var resolving = false;
+  async function resolvePeakNames(peaks) {
+    if (resolving) return; resolving = true;
+    try {
+      var todo = peaks.filter(function (p) { return !p.place && p.rname === undefined; }).slice(0, 10);
+      for (var i = 0; i < todo.length; i++) {
+        var p = todo[i];
+        try { var nm = await Api.resolveName(p.lat, p.lng); nameCache[nkey(p)] = nm || ''; p.rname = nm || ''; }
+        catch (e) { if (e && e.code === 'NO_TOKEN') break; nameCache[nkey(p)] = ''; p.rname = ''; }
+        LS.set('pk_names_v1', nameCache); renderPeaks(peaks);
+      }
+    } finally { resolving = false; }
+  }
   $('peaks').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return; var p = ($('peaks')._peaks || [])[+b.dataset.i]; if (!p) return;
     if (b.dataset.a === 'go') { map.setView([p.lat, p.lng], 15); window.scrollTo(0, 0); }
     if (b.dataset.a === 'prep') {
-      showView('contest'); $('area').value = p.place ? p.place.name : ''; $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); updateMini();
-      toast('مسابقة من الخريطة (تقييم ' + Math.round(p.score) + ')' + (p.place ? '' : ': اكتب اسم المنطقة')); if (!p.place) $('area').focus();
+      showView('contest'); $('area').value = p.place ? p.place.name : (p.rname || ''); $('coords').value = p.lat.toFixed(5) + ', ' + p.lng.toFixed(5); $('cname').placeholder = defaultName(); renderChips(); updateCoordHint(); updateMini();
+      toast('مسابقة من الخريطة (تقييم ' + Math.round(p.score) + ')' + ((p.place || p.rname) ? '' : ': اكتب اسم المنطقة')); if (!p.place && !p.rname) $('area').focus();
     }
   });
   function alertNew(n) {
@@ -458,7 +529,7 @@
   function showBanner(t) { var b = $('banner'); if (!t) { b.hidden = true; return; } b.textContent = t; b.hidden = false; }
   async function refreshMap(manual) {
     if (!settings.zone) return; $('status').textContent = 'جارٍ التحديث…';
-    try { var hx = await Api.hexagons(settings.zone); showBanner(''); lastHex = hx; drawHex(hx); var peaks = computePeaks(hx); renderPeaks(peaks);
+    try { var hx = await Api.hexagons(settings.zone); showBanner(''); lastHex = hx; drawHex(hx); var peaks = computePeaks(hx); renderPeaks(peaks); resolvePeakNames(peaks);
       var fresh = peaks.filter(function (p) { return !known[p.id]; }); known = {}; peaks.forEach(function (p) { known[p.id] = 1; }); if (fresh.length && !manual) alertNew(fresh.length);
       var d = new Date(); $('status').textContent = 'آخر تحديث ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + ' · ' + hx.length + ' خلية · ' + peaks.length + ' ذروة'; }
     catch (e) { showBanner(errMsg(e)); $('status').textContent = 'فشل التحديث'; }
@@ -466,7 +537,7 @@
   function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden && !$('v-map').hidden) refreshMap(false); }, settings.intervalSec * 1000); }
   $('refresh').addEventListener('click', function () { refreshMap(true); });
   $('zone').addEventListener('change', function () { settings.zone = this.value; saveSettings(); firstFit = true; refreshMap(true); });
-  $('minScore').addEventListener('change', function () { settings.minScore = +this.value; saveSettings(); if (lastHex.length) { drawHex(lastHex); var p = computePeaks(lastHex); renderPeaks(p); known = {}; p.forEach(function (x) { known[x.id] = 1; }); } });
+  $('minScore').addEventListener('change', function () { settings.minScore = +this.value; saveSettings(); if (lastHex.length) { drawHex(lastHex); var p = computePeaks(lastHex); renderPeaks(p); resolvePeakNames(p); known = {}; p.forEach(function (x) { known[x.id] = 1; }); } });
   $('sound').addEventListener('change', function () { settings.sound = this.checked; saveSettings(); if (this.checked) alertNew('اختبار'); });
   $('wake').addEventListener('change', async function () {
     settings.wake = this.checked; saveSettings();

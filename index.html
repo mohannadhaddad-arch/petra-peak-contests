@@ -42,6 +42,8 @@
         <summary>تفاصيل إضافية (الاسم، الإحداثيات، القروب)</summary>
         <label for="area">اسم المنطقة (Address)</label>
         <input id="area" placeholder="يُملأ تلقائياً من الموقع المختار">
+        <button class="btn block" id="locate" type="button">تحديد الموقع من الاسم</button>
+        <div id="locResults" class="list" style="margin-top:8px"></div>
         <div class="row2">
           <div><label for="coords">الإحداثيات</label><input id="coords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300"></div>
           <div><label for="nextGroup">رقم القروب القادم</label><input id="nextGroup" type="number" min="1" value="4" inputmode="numeric"></div>
@@ -105,6 +107,8 @@
     <div class="card">
       <h2>إضافة موقع</h2>
       <label for="newPlace">اسم الموقع</label><input id="newPlace">
+      <button class="btn block" id="findPlace" type="button">بحث عن الموقع بالاسم</button>
+      <div id="placeResults" class="list" style="margin-top:8px"></div>
       <label for="newCoords">الإحداثيات (اختياري)</label><input id="newCoords" dir="ltr" inputmode="decimal" placeholder="31.96500, 35.91300">
       <label for="newPeriod">الفترة</label><input id="newPeriod" value="صباحاً 7:00">
       <button class="btn primary block" id="addPlace">إضافة</button>
