@@ -18,8 +18,9 @@
     set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   };
   var state = Object.assign({ nextGroup: 4, active: null, contests: [], places: [], prefix: 'Group' }, LS.get(KEYS.state, {}));
+  if (!state.tomb || typeof state.tomb !== 'object') state.tomb = {};
   var settings = Object.assign({ zone: '', minScore: 70, intervalSec: 30, sound: true, wake: false }, LS.get(KEYS.settings, {}));
-  function save() { LS.set(KEYS.state, state); }
+  function save() { PKSync.stampState(state); LS.set(KEYS.state, state); askSync(); }
   function saveSettings() { LS.set(KEYS.settings, settings); }
 
   // ---------- helpers ----------
@@ -556,10 +557,43 @@
   });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && settings.wake && navigator.wakeLock && !wakeLock) navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {}); if (!document.hidden && !$('v-map').hidden) refreshMap(true); });
 
+  // ---------- sync between devices ----------
+  var SYNC_CFG = 'pk_sync_cfg_v1', SYNC_ST = 'pk_sync_status_v1', syncTimer = null;
+  var syncer = PKSync.create({
+    getCfg: async function () { return LS.get(SYNC_CFG, null); },
+    getLocal: async function () { return state; },
+    setLocal: async function (m) {
+      state.places = m.places; state.contests = m.contests; state.tomb = m.tomb; state.nextGroup = m.nextGroup;
+      if (!state.contests.some(function (c) { return c.id === state.active; })) state.active = state.contests.length ? state.contests[0].id : null;
+      state._snap = PKSync.snapshotOf(state); LS.set(KEYS.state, state);
+      $('nextGroup').value = state.nextGroup; renderAll(); updateMini(); drawMarkers();
+    },
+    onStatus: function (s) { LS.set(SYNC_ST, s); renderSyncStatus(s); }
+  });
+  function askSync(ms) { clearTimeout(syncTimer); syncTimer = setTimeout(function () { syncer.syncNow(); }, ms || 1500); }
+  function renderSyncStatus(s) {
+    var el = $('syncStatus'); if (!el) return;
+    if (!s || s.state === 'off') { el.textContent = 'المزامنة غير مفعّلة.'; el.style.color = ''; return; }
+    var t = s.ts ? new Date(s.ts) : null, hhmm = t ? pad(t.getHours()) + ':' + pad(t.getMinutes()) + ':' + pad(t.getSeconds()) : '';
+    if (s.state === 'ok') { el.textContent = 'آخر مزامنة ' + hhmm + (s.pulled ? ' · وصلت تغييرات من جهاز آخر' : '') + (s.pushed ? ' · أُرسلت تغييراتك' : ''); el.style.color = '#1C8E1C'; }
+    else { el.textContent = 'تعذّرت المزامنة (' + hhmm + '): ' + (s.msg || ''); el.style.color = '#C70010'; }
+  }
+  $('syncSave').addEventListener('click', function () {
+    var url = $('syncUrl').value.trim(), key = $('syncKey').value;
+    if (!/^https:\/\/script\.google\.com\//.test(url)) { toast('الرابط يجب أن يبدأ بـ https://script.google.com/'); return; }
+    if (!key) { toast('اكتب كلمة سر المزامنة'); return; }
+    LS.set(SYNC_CFG, { url: url, key: key }); $('syncKey').value = ''; $('syncStatus').textContent = 'جارٍ التجربة…'; syncer.syncNow();
+  });
+  $('syncNow').addEventListener('click', function () { $('syncStatus').textContent = 'جارٍ المزامنة…'; syncer.syncNow(); });
+  setInterval(function () { syncer.syncNow(); }, 30000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncer.syncNow(); });
+  (function () { var cfg = LS.get(SYNC_CFG, null); if (cfg && cfg.url) $('syncUrl').value = cfg.url; renderSyncStatus(LS.get(SYNC_ST, null)); })();
+
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   renderSession(); renderAll(); updateMini();
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
+  askSync(800);
   window.__mobileReady = true;
 })();

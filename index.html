@@ -124,6 +124,17 @@
   <!-- LOG -->
   <section id="v-log" class="view" hidden>
     <div class="card">
+      <h2>المزامنة بين الأجهزة</h2>
+      <p class="hint">اللابتوب والجوال يتبادلان المواقع والمسابقات وحالة الإرسال تلقائياً. اتبع ملف Sync_Setup_AR.txt مرة واحدة.</p>
+      <label for="syncUrl">رابط المزامنة (Web app URL)</label>
+      <input id="syncUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
+      <label for="syncKey">كلمة سر المزامنة</label>
+      <input id="syncKey" type="password" dir="ltr" autocomplete="off">
+      <button class="btn primary block" id="syncSave">حفظ وتجربة</button>
+      <button class="btn block" id="syncNow">مزامنة الآن</button>
+      <div id="syncStatus" class="hint"></div>
+    </div>
+    <div class="card">
       <h2>سجل المسابقات</h2>
       <div id="logList" class="list"></div>
     </div>
@@ -185,6 +196,7 @@
 
 <div class="toast" id="toast"></div>
 <script src="lib/leaflet.js"></script>
+<script src="sync-core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
