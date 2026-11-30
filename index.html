@@ -38,6 +38,7 @@
         <div><label for="unit">الوحدة</label><input id="unit" value="قرش"></div>
       </div>
       <div id="coordHint" class="hint"></div>
+      <div id="insight"></div>
       <details class="adv">
         <summary>تفاصيل إضافية (الاسم، الإحداثيات، القروب)</summary>
         <label for="area">اسم المنطقة (Address)</label>
@@ -86,8 +87,15 @@
       <button class="btn small" id="refresh">تحديث</button>
     </div>
     <div class="hint" id="status">…</div>
+    <label class="chk"><input type="checkbox" id="multiChk"> تحديد عدة خلايا لمسابقة واحدة</label>
+    <div id="multiBar" class="mbar" hidden></div>
     <div id="banner" class="banner" hidden></div>
     <div class="mapwrap"><div id="map"></div><div id="pickBar" class="pickbar" hidden></div></div>
+    <div class="card" id="recCard" hidden>
+      <h2>مناطق ذروة متكررة صباحاً</h2>
+      <p class="hint">ظهرت فيها ذروة (6–10 صباحاً) في 3 أيام أو أكثر من آخر 7 أيام وليست ضمن مواقعك الثابتة.</p>
+      <div id="recList" class="list"></div>
+    </div>
     <div class="card">
       <h2>مناطق الذروة الآن <span class="hint" id="peakCount"></span></h2>
       <div id="peaks" class="list"></div>
@@ -133,6 +141,14 @@
       <button class="btn primary block" id="syncSave">حفظ وتجربة</button>
       <button class="btn block" id="syncNow">مزامنة الآن</button>
       <div id="syncStatus" class="hint"></div>
+    </div>
+    <div class="card">
+      <h2>حدود الأمان</h2>
+      <p class="hint">تظهر تحذيراً في نافذة التأكيد ولا يمكن الإرسال بعدها إلا بتأكيد إضافي.</p>
+      <div class="row2">
+        <div><label for="capDay">الحد اليومي للمسابقات</label><input id="capDay" type="number" min="0" inputmode="numeric" value="10"></div>
+        <div><label for="dupMin">منع التكرار (دقيقة)</label><input id="dupMin" type="number" min="0" inputmode="numeric" value="60"></div>
+      </div>
     </div>
     <div class="card">
       <h2>سجل المسابقات</h2>
@@ -185,6 +201,8 @@
       <div id="hexName" style="font-weight:800;font-size:16px;color:#043CA1"></div>
       <div id="hexId" style="font:11px monospace;color:#464555;direction:ltr;text-align:right;margin:2px 0 8px;word-break:break-all"></div>
       <div id="hexRows" class="summary"></div>
+      <div class="spk" id="hexSpark"></div>
+      <div id="hexInsight"></div>
     </div>
     <div class="dfoot"><button class="btn cta" id="hexPrep" type="button">تجهيز مسابقة هنا</button><button class="btn" id="hexClose" type="button">إغلاق</button></div>
   </div>
@@ -198,6 +216,8 @@
       <div id="dlgSummary" class="summary"></div>
       <div id="dlgCount" class="count">جارٍ حساب عدد الكباتن…</div>
       <div id="dlgWarn" class="warn"></div>
+      <div id="dlgGuard" class="guard" hidden></div>
+      <label id="dlgOverWrap" class="chk" hidden><input type="checkbox" id="dlgOver"> أتجاوز التحذير وأرسل رغم ذلك</label>
       <div id="dlgMsg" class="dmsg"></div>
     </div>
     <div class="dfoot">
@@ -210,6 +230,7 @@
 <div class="toast" id="toast"></div>
 <script src="lib/leaflet.js"></script>
 <script src="sync-core.js"></script>
+<script src="insights.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

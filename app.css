@@ -98,3 +98,16 @@ bdi{unicode-bidi:isolate}
 
 /* an element with the hidden attribute must really disappear, even when a class sets display */
 [hidden]{display:none!important}
+
+.ins{background:#F3F6FD;border:1px solid #D5DEF3;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:13px}
+.insH{font-weight:800;margin-bottom:4px}
+.insG{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px}
+.insG div{display:flex;justify-content:space-between;gap:6px;border-bottom:1px dashed #DDE3F0;padding:2px 0}
+.insG span{font-weight:700;direction:ltr}
+.insN{font-size:11.5px;color:#464555;margin-top:4px}
+.insA{margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.spk{margin:6px 0;font-size:12px;color:#464555}
+.guard{background:#FDECEA;border:1px solid #F5B5AE;color:#8A1C12;border-radius:10px;padding:8px 10px;margin:8px 0;font-weight:600;white-space:pre-line;font-size:13px}
+.impact{white-space:pre-line;font-size:12px;color:#1C5E1C;margin-top:4px}
+#estimateOut{white-space:pre-line}
+.mbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
