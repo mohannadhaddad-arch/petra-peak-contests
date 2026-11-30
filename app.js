@@ -156,6 +156,7 @@
     depth = depth || 0; if (o == null || depth > 3) return null;
     if (typeof o === 'string') return o.trim() || null;
     if (typeof o !== 'object') return null;
+    if (typeof o.key === 'string' && o.key.trim()) { var parts = o.key.split('::'); return (parts[parts.length - 1] || o.key).trim(); }
     var keys = ['nameAr', 'name_ar', 'arabicName', 'arName', 'name', 'subDistrictName', 'displayName', 'englishName', 'nameEn', 'name_en', 'label', 'title', 'text'];
     for (var i = 0; i < keys.length; i++) {
       var v = o[keys[i]]; if (v == null) continue;
@@ -166,18 +167,25 @@
     for (var k = 0; k < ks.length; k++) { if (o[ks[k]] && typeof o[ks[k]] === 'object') { var rr = pickName(o[ks[k]], depth + 1); if (rr) return rr; } }
     return null;
   }
+  // The dashboard's place search returns Google autocomplete predictions (description + place_id, no coordinates);
+  // the coordinates come from a second call (geocode by place_id).
   function normPlace(p) {
-    var name = (p.displayName && (p.displayName.text || p.displayName)) || p.name || p.formattedAddress || p.formatted_address || '';
-    var addr = p.formattedAddress || p.formatted_address || p.vicinity || '';
+    var desc = p.description || (p.displayName && (p.displayName.text || p.displayName)) || p.name || p.formattedAddress || p.formatted_address || '';
+    var main = (p.structured_formatting && p.structured_formatting.main_text) || String(desc).split(/[،,]/)[0].trim();
     var loc = p.location || (p.geometry && p.geometry.location) || p;
     var lat = loc.latitude != null ? loc.latitude : loc.lat, lng = loc.longitude != null ? loc.longitude : loc.lng;
     if (typeof lat === 'function') lat = lat.call(loc); if (typeof lng === 'function') lng = lng.call(loc);
-    return { name: String(name || ''), address: String(addr || ''), lat: Number(lat), lng: Number(lng) };
+    return { name: String(main || desc || ''), address: String(desc || ''), placeId: p.place_id || p.placeId || null, lat: lat == null ? NaN : Number(lat), lng: lng == null ? NaN : Number(lng) };
   }
   Api.resolveName = async function (lat, lng) { var j = await call('GET', '/zones/resolve-sub-district', { params: { lat: String(lat), lng: String(lng) } }); return pickName(j && j.data) || ''; };
   Api.search = async function (q) {
     var j = await call('GET', '/google/search/' + encodeURIComponent(q)); var arr = (j && j.data && j.data.places) || [];
-    return arr.map(normPlace).filter(function (p) { return p.name && isFinite(p.lat) && isFinite(p.lng); });
+    return arr.map(normPlace).filter(function (p) { return p.name && (p.placeId || (isFinite(p.lat) && isFinite(p.lng))); });
+  };
+  Api.geocode = async function (placeId) {
+    var j = await call('GET', '/google/geocode/' + encodeURIComponent(placeId)); var r = j && j.data && j.data.results && j.data.results[0];
+    var loc = r && r.geometry && r.geometry.location; if (!loc) throw new Error('لم يُرجع الموقع إحداثيات');
+    return { lat: Number(loc.lat), lng: Number(loc.lng) };
   };
   var nameCache = LS.get('pk_names_v1', {});
   function nkey(p) { return p.lat.toFixed(3) + ',' + p.lng.toFixed(3); }
@@ -186,8 +194,11 @@
     if (!items.length) { box.innerHTML = '<div class="empty">لا توجد نتائج. جرّب اسماً آخر أو أدخل الإحداثيات يدوياً.</div>'; return; }
     items.slice(0, 6).forEach(function (p) {
       var it = document.createElement('div'); it.className = 'item';
-      it.innerHTML = '<div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.address) + ' · <bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi></div><div class="btns"><button class="btn small cta" type="button">اختيار</button></div>';
-      it.querySelector('button').addEventListener('click', function () { onPick(p); box.innerHTML = ''; });
+      it.innerHTML = '<div class="nm">' + esc(p.name) + '</div><div class="meta">' + esc(p.address) + (isFinite(p.lat) ? ' · <bdi>' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4) + '</bdi>' : '') + '</div><div class="btns"><button class="btn small cta" type="button">اختيار</button></div>';
+      it.querySelector('button').addEventListener('click', async function () {
+        try { var q = p; if (!isFinite(q.lat)) q = Object.assign({}, p, await Api.geocode(p.placeId)); onPick(q); box.innerHTML = ''; }
+        catch (e) { toast('تعذّر تحديد الموقع: ' + errMsg(e)); }
+      });
       box.appendChild(it);
     });
   }
