@@ -95,3 +95,6 @@ bdi{unicode-bidi:isolate}
 
 .minimap{height:230px;border:1px solid var(--lgray);border-radius:14px;margin:10px 0;overflow:hidden;background:#EEF1F7}
 .adv{margin-top:10px}
+
+/* an element with the hidden attribute must really disappear, even when a class sets display */
+[hidden]{display:none!important}
