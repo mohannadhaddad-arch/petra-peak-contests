@@ -68,7 +68,7 @@
           <button class="btn" id="btnEstimate">فحص العدد</button>
           <button class="btn cta" id="btnSend">إرسال المسابقة…</button>
         </div>
-        <button class="btn block" id="btnRes" type="button" hidden>النتائج والتعويض</button>
+        <button class="btn block" id="btnRes" type="button" hidden>النتائج وتقرير التعويض</button>
         <div id="estimateOut" class="hint"></div>
         <div id="lastBox" class="lastbox" hidden></div>
         <details class="texts"><summary>النصوص (للنسخ)</summary><div id="outBox" class="out"></div></details>
@@ -154,7 +154,7 @@
     <div class="card">
       <h2>سجل المسابقات</h2>
       <label for="logFilter">عرض</label>
-      <select id="logFilter"><option value="all">الكل</option><option value="no">لم تُعوَّض (أو لم تُحسب نتائجها)</option><option value="part">عُوّضت جزئياً</option><option value="yes">عُوّضت كلياً</option></select>
+      <select id="logFilter"><option value="all">الكل</option><option value="unk">لم تُحسب نتائجها</option><option value="yes">فيها رحلات مؤهلة</option><option value="none">بلا رحلات مؤهلة</option></select>
       <button class="btn cta block" id="expCompX" type="button">تقرير التعويضات (Excel / طباعة)…</button>
       <div id="logList" class="list"></div>
     </div>

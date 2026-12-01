@@ -167,16 +167,6 @@
     var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};
     return (d.trips || []).map(function (t) { var pk = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { number: String(t.number), createdAt: t.createdAt, lat: Number(pk.latitude), lng: Number(pk.longitude), driverId: t.driver && t.driver.id }; });
   };
-  Api.compensationsForTrip = async function (tripNumber) {
-    var j = await call('GET', '/compensations/', { params: { tripId: String(tripNumber), size: 20 } });
-    return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; });
-  };
-  // real compensation (same call as the dashboard's Create Compensation form); only with confirmed:true
-  Api.createCompensation = async function (payload, guard) {
-    if (!guard || guard.confirmed !== true) throw new Error('التعويض يحتاج تأكيداً من المستخدم');
-    var j = await call('POST', '/compensations/', { body: payload }); return (j && j.data) || j;
-  };
-
   // ---- names from the dashboard: the area of a point, and search by name ----
   function pickName(o, depth) {
     depth = depth || 0; if (o == null || depth > 3) return null;
@@ -501,7 +491,7 @@
       var done = c.steps.filter(Boolean).length, it = document.createElement('div'); it.className = 'item' + (c.id === state.active ? ' active' : ''); it.dataset.id = c.id;
       it.innerHTML = '<div class="r1"><div class="nm"><bdi>' + esc(c.group) + '</bdi> · ' + esc(c.area) + '</div><span style="display:flex;gap:4px;flex-wrap:wrap"><span class="chip ' + (c.sent ? 'good' : 'warn') + '">' + (c.sent ? 'أُرسلت' : 'لم تُرسل') + '</span>' + PKR.chip(c) + '</span></div>' +
         '<div class="meta">' + esc(c.amount + ' ' + c.unit) + ' · <bdi>' + esc(c.quick) + '</bdi> · <bdi>' + esc(c.created) + '</bdi> · كباتن: ' + esc(c.drivers || '—') + ' · ' + done + '/' + STEPS.length + '</div>' + (c.sent && c.sent.before ? '<div class="impact">' + esc(PKI.impactText(c)) + '</div>' : '') +
-        (c.res ? '<div class="impact">' + esc(PKR.summaryText(c)) + '</div>' : '') + '<div class="btns"><button class="btn small" data-act="open">فتح</button>' + (c.sent ? '<button class="btn small" data-act="res">النتائج والتعويض</button>' : '') + '<button class="btn small danger" data-act="del">حذف</button></div>';
+        (c.res ? '<div class="impact">' + esc(PKR.summaryText(c)) + '</div>' : '') + '<div class="btns"><button class="btn small" data-act="open">فتح</button>' + (c.sent ? '<button class="btn small" data-act="res">النتائج وتقرير التعويض</button>' : '') + '<button class="btn small danger" data-act="del">حذف</button></div>';
       box.appendChild(it);
     });
   }
@@ -765,7 +755,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
+  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   askSync(800);
