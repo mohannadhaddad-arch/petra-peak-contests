@@ -490,12 +490,16 @@
   });
 
   // ---------- log ----------
+  var logFilter = 'all';
+  $('logFilter').addEventListener('change', function () { logFilter = this.value; renderLog(); });
   function renderLog() {
     var box = $('logList'); box.innerHTML = '';
     if (!state.contests.length) { box.innerHTML = '<div class="empty">لا توجد مسابقات بعد.</div>'; return; }
-    state.contests.forEach(function (c) {
+    var shown = state.contests.filter(function (c) { return PKR.matches(c, logFilter); });
+    if (!shown.length) { box.innerHTML = '<div class="empty">لا توجد مسابقات بهذا الفلتر.</div>'; return; }
+    shown.forEach(function (c) {
       var done = c.steps.filter(Boolean).length, it = document.createElement('div'); it.className = 'item' + (c.id === state.active ? ' active' : ''); it.dataset.id = c.id;
-      it.innerHTML = '<div class="r1"><div class="nm"><bdi>' + esc(c.group) + '</bdi> · ' + esc(c.area) + '</div><span class="chip ' + (c.sent ? 'good' : 'warn') + '">' + (c.sent ? 'أُرسلت' : 'لم تُرسل') + '</span></div>' +
+      it.innerHTML = '<div class="r1"><div class="nm"><bdi>' + esc(c.group) + '</bdi> · ' + esc(c.area) + '</div><span style="display:flex;gap:4px;flex-wrap:wrap"><span class="chip ' + (c.sent ? 'good' : 'warn') + '">' + (c.sent ? 'أُرسلت' : 'لم تُرسل') + '</span>' + PKR.chip(c) + '</span></div>' +
         '<div class="meta">' + esc(c.amount + ' ' + c.unit) + ' · <bdi>' + esc(c.quick) + '</bdi> · <bdi>' + esc(c.created) + '</bdi> · كباتن: ' + esc(c.drivers || '—') + ' · ' + done + '/' + STEPS.length + '</div>' + (c.sent && c.sent.before ? '<div class="impact">' + esc(PKI.impactText(c)) + '</div>' : '') +
         (c.res ? '<div class="impact">' + esc(PKR.summaryText(c)) + '</div>' : '') + '<div class="btns"><button class="btn small" data-act="open">فتح</button>' + (c.sent ? '<button class="btn small" data-act="res">النتائج والتعويض</button>' : '') + '<button class="btn small danger" data-act="del">حذف</button></div>';
       box.appendChild(it);
@@ -761,7 +765,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); return Promise.resolve(); } });
+  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   askSync(800);

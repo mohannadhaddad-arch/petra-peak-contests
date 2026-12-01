@@ -400,6 +400,23 @@
     printReport(cs, function (t) { $('pkMsg').className = 'dmsg'; $('pkMsg').textContent = t; }).then(function () { $('pkMsg').textContent = ''; });
   }
 
+
+  // ---------- compensation status of a contest (for the log) ----------
+  function status(c) {
+    if (!c || !c.sent) return null;
+    if (!c.res) return { k: 'unk', text: 'النتائج لم تُحسب', bg: '#EEF0F6', fg: '#464555' };
+    var done = doneCount(c), left = todoTrips(c).length;
+    if (done > 0 && left === 0) return { k: 'full', text: 'تم التعويض ✓', bg: '#E3F4E3', fg: '#1C8E1C' };
+    if (done > 0) return { k: 'part', text: 'عُوّض جزئياً ' + done + '/' + (done + left), bg: '#FDEBD3', fg: '#9a5200' };
+    if (!c.res.trips) return { k: 'none0', text: 'لا رحلات للتعويض', bg: '#EEF0F6', fg: '#464555' };
+    return { k: 'zero', text: 'لم يُعوَّض', bg: '#FDECEA', fg: '#C70010' };
+  }
+  function chip(c) { var s = status(c); return s ? '<span class="chip" style="background:' + s.bg + ';color:' + s.fg + '">' + esc(s.text) + '</span>' : ''; }
+  function matches(c, f) {
+    if (!f || f === 'all') return true; var s = status(c); if (!s) return false;
+    if (f === 'no') return s.k === 'zero' || s.k === 'unk'; if (f === 'part') return s.k === 'part'; if (f === 'yes') return s.k === 'full'; return true;
+  }
+
   function open(id) {
     var c = env.getState().contests.filter(function (x) { return x.id === id; })[0];
     if (!c || !c.sent) { env.toast('هذه المسابقة لم تُرسل بعد'); return; }
@@ -408,5 +425,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { pick: pick, xlsxAll: xlsxAll, xlsxBytes: xlsxBytes, printAll: printAll, reportHTML: reportHTML, compRows: compRows, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
+  g.PKR = { status: status, chip: chip, matches: matches, pick: pick, xlsxAll: xlsxAll, xlsxBytes: xlsxBytes, printAll: printAll, reportHTML: reportHTML, compRows: compRows, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, todoTrips: todoTrips, summaryText: summaryText, buildPayload: buildPayload, computeResults: computeResults, createAll: createAll, findExisting: findExisting, _setEnv: init, doneCount: doneCount, TX_TYPE: TX_TYPE };
 })(typeof self !== 'undefined' ? self : window);
