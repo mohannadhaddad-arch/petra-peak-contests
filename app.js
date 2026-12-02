@@ -31,13 +31,15 @@
     { name: 'القويسمة', period: 'حسب الحاجة', lat: 31.91666, lng: 35.95, r: 3 },
     { name: 'جامعة الأميرة سمية للتكنولوجيا', period: 'حسب الحاجة', lat: 32.02306, lng: 35.87678 },
     { name: 'الجامعة الأردنية', period: 'حسب الحاجة', lat: 32.0134, lng: 35.87338 },
-    { name: 'مستشفى السعودي', period: 'حسب الحاجة', lat: null, lng: null },
+    { name: 'مستشفى السعودي', period: 'حسب الحاجة', lat: 31.9968, lng: 35.855 },
     { name: 'حي قطنة', period: 'حسب الحاجة', lat: 32.00901, lng: 35.883 },
     { name: 'بسمان', period: 'حسب الحاجة', lat: 31.98768, lng: 35.92394 },
     { name: 'بوليفارد العبدلي', period: 'حسب الحاجة', lat: 31.96423, lng: 35.90665 },
     { name: 'خلدا', period: 'حسب الحاجة', lat: 31.99005, lng: 35.84484 }
   ];
   if (!state.seed2) { PRESET_PLACES.forEach(function (d) { if (!state.places.some(function (q) { return q.name === d.name; })) state.places.push(Object.assign({}, d)); }); state.seed2 = true; LS.set(KEYS.state, state); }
+  // fill coordinates that a built-in place was saved without (by name)
+  (function () { var ch = false; state.places.forEach(function (q) { if (q.lat == null || q.lng == null) { var d = PRESET_PLACES.filter(function (x) { return x.name === q.name && x.lat != null; })[0]; if (d) { q.lat = d.lat; q.lng = d.lng; ch = true; } } }); if (ch) LS.set(KEYS.state, state); })();
   if (!state.tomb || typeof state.tomb !== 'object') state.tomb = {};
   var settings = Object.assign({ zone: '', minScore: 70, intervalSec: 60, sound: true, wake: false, dupMin: 60, maxPerDay: 10, schools: false }, LS.get(KEYS.settings, {}));
   function save() { PKSync.stampState(state); LS.set(KEYS.state, state); askSync(); }
