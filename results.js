@@ -198,7 +198,7 @@
       '<div id="resInfo" class="summary"></div>' +
       '<label for="resMode">فترة حساب الرحلات</label><select id="resMode"><option value="duration">خلال مدة المسابقة</option><option value="now">من الإرسال حتى الآن</option></select>' +
       '<button class="btn block" id="resRun" type="button" style="margin-top:8px">احسب النتائج</button>' +
-      '<div id="resProg" class="dmsg"></div><div id="resStats" class="count" hidden></div><button class="btn block" id="resImpBtn" type="button" style="margin-top:6px" disabled>قياس الأثر على نسبة الإكمال (هل أفادت المسابقة؟)</button><div id="resImp" class="summary" hidden style="line-height:1.7"></div><button class="btn block" id="resMissBtn" type="button" style="margin-top:6px" disabled>عرض من لم ينجز: الهاتف + ID + الاسم</button><div id="resList"></div>' +
+      '<div id="resProg" class="dmsg"></div><div id="resStats" class="count" hidden></div><button class="btn block" id="resImpBtn" type="button" style="margin-top:6px" disabled>قياس الأثر على نسبة الإكمال (هل أفادت المسابقة؟)</button><div id="resImp" class="count" hidden style="line-height:1.8;font-weight:600"></div><div id="resImpRep" hidden><div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"><button class="btn cta" id="resImpX" type="button">تقرير الأثر Excel</button><button class="btn" id="resImpP" type="button">طباعة تقرير الأثر</button></div></div><button class="btn block" id="resMissBtn" type="button" style="margin-top:6px" disabled>عرض من لم ينجز: الهاتف + ID + الاسم</button><div id="resList"></div>' +
       '<label for="resAmt">مبلغ التعويض لكل رحلة (دينار)</label><input id="resAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="اكتب المبلغ" disabled>' +
       '<div id="resTotal" class="hint"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
@@ -217,6 +217,11 @@
     while (d.firstChild) document.body.appendChild(d.firstChild);
     $('resMissBtn').addEventListener('click', showMiss);
     $('resImpBtn').addEventListener('click', onImp);
+    $('resImpX').addEventListener('click', function () { if (cur && cur.res && cur.res.imp) downloadBytes(impXlsxBytes([cur], Date.now()), stampName('Impact_' + (cur.group || 'contest')), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); });
+    $('resImpP').addEventListener('click', function () {
+      if (!cur || !cur.res || !cur.res.imp) return; var w = window.open('', '_blank'); if (!w) { env.toast('اسمح بالنوافذ المنبثقة لطباعة التقرير'); return; }
+      w.document.open(); w.document.write(impHTML([cur], Date.now())); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500);
+    });
     $('rmClose').addEventListener('click', function () { $('resMiss').hidden = true; });
     $('rmSearch').addEventListener('input', renderMiss);
     $('rmCopy').addEventListener('click', copyMiss);
@@ -250,7 +255,7 @@
   function renderStats() {
     var c = cur, r = c.res, box = $('resStats'), list = $('resList');
     $('resMissBtn').disabled = !r || !(conv(c).none > 0);
-    $('resImpBtn').disabled = !r || running; $('resImp').hidden = !(r && r.imp); $('resImp').innerHTML = r && r.imp ? impHTMLone(c) : '';
+    $('resImpBtn').disabled = !r || running; $('resImp').hidden = !(r && r.imp); $('resImpRep').hidden = !(r && r.imp); $('resImp').innerHTML = r && r.imp ? impHTMLone(c) : '';
     if (!r) { box.hidden = true; list.innerHTML = ''; ['resPrint', 'resXlsx', 'resComp', 'resAppBtn'].forEach(function (k) { $(k).disabled = true; }); $('resAmt').disabled = true; $('resAmt').value = ''; renderTotal(); return; }
     $('resAmt').disabled = false; if (document.activeElement !== $('resAmt')) $('resAmt').value = amtOf(c) || '';
     var done = doneCount(c), ap = apprCount(c), left = todoTrips(c).length;
