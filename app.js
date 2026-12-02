@@ -535,7 +535,9 @@
     map = L.map('map').setView([31.9632, 35.9304], 12);
     var esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/', topt = { maxNativeZoom: 16, maxZoom: 19, attribution: 'Tiles © Esri' };
     var base = L.tileLayer(esri + 'World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', topt).addTo(map);
-    L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', topt).addTo(map);
+    // street / landmark names are drawn ABOVE the cells so they stay readable
+    map.createPane('labels').style.zIndex = 450; map.getPane('labels').style.pointerEvents = 'none'; map.createPane('places').style.zIndex = 610;
+    L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', Object.assign({ pane: 'labels' }, topt)).addTo(map);
     var errs = 0; base.on('tileerror', function () { errs++; if (errs === 6) toast('تعذّر تحميل خريطة الأساس، الخلايا ما زالت تعمل.'); });
     polyLayer = L.layerGroup().addTo(map); markerLayer = L.layerGroup().addTo(map); drawMarkers();
     map.createPane('schools').style.zIndex = 620; schoolLayer = L.layerGroup(); drawSchools();
@@ -559,16 +561,19 @@
     if (!schoolLayer) return; schoolLayer.clearLayers();
     if (!settings.schools) { if (map.hasLayer(schoolLayer)) map.removeLayer(schoolLayer); return; }
     ((window.PKS && PKS.SCHOOLS) || []).forEach(function (s, i) {
-      var m = L.circleMarker([s[1], s[2]], { pane: 'schools', radius: 8, color: '#7A3E00', weight: 2, fillColor: '#EC7C01', fillOpacity: .95 }).addTo(schoolLayer);
+      var m = L.circleMarker([s[1], s[2]], { pane: 'schools', radius: 5, color: '#7A3E00', weight: 2, fillColor: '#EC7C01', fillOpacity: .95 }).addTo(schoolLayer);
       m.bindPopup('<div style="font:700 13px Tahoma;direction:rtl;min-width:150px">' + esc(s[0]) + '</div><button class="btn small cta schBtn" data-i="' + i + '" type="button" style="margin-top:6px">تجهيز مسابقة هنا</button>');
     });
     schoolLayer.addTo(map);
   }
   function drawMarkers() {
     if (!markerLayer) return; markerLayer.clearLayers();
-    state.places.forEach(function (p) { if (p.lat == null) return;
-      L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: '<div class="lbl">' + esc(String(p.name).split(' - ')[0]) + '</div>', iconSize: [0, 0] }) }).addTo(markerLayer);
-      L.circle([p.lat, p.lng], { radius: (p.r || 2) * 1000, color: '#043CA1', weight: 1, dashArray: '4 4', fill: false }).addTo(markerLayer); });
+    // a small dot + the name always visible (no circles); the dot is above the cells so it can be tapped
+    state.places.forEach(function (p) {
+      if (p.lat == null) return; var nm = String(p.name).split(' - ')[0];
+      L.circleMarker([p.lat, p.lng], { pane: 'places', radius: 5, color: '#fff', weight: 2, fillColor: '#043CA1', fillOpacity: 1 }).bindTooltip(String(p.name), { direction: 'top' }).addTo(markerLayer);
+      L.marker([p.lat, p.lng], { interactive: false, pane: 'places', icon: L.divIcon({ className: '', html: '<div class="plbl">' + esc(nm) + '</div>', iconSize: [0, 0] }) }).addTo(markerLayer);
+    });
   }
   var selectedHex = null, selectedHexId = null;
   var HEXF = [['التقييم (Score)', 'score', 2], ['الحالة (State)', 'state'], ['معامل الطلب التاريخي', 'historicalDemandFactor', 2],
@@ -682,7 +687,7 @@
       var ring = h.boundary.coordinates[0].map(function (c) { return [c[1], c[0]]; }); ring.forEach(function (c) { bounds.push(c); });
       var score = Number(h.score) || 0, col = scoreColor(score, h.state), isPeak = score >= settings.minScore;
       var isSel = h.hexagonId === selectedHexId || !!multiSel[h.hexagonId];
-      L.polygon(ring, { color: isSel ? '#EC7C01' : (isPeak ? '#292935' : col), weight: isSel ? 5 : (isPeak ? 3 : 1.2), opacity: .9, fillColor: col, fillOpacity: .4 }).addTo(polyLayer).on('click', function () { if (multiOn) { if (multiSel[h.hexagonId]) delete multiSel[h.hexagonId]; else multiSel[h.hexagonId] = true; drawHex(lastHex); renderMultiBar(); } else showHex(h); });
+      L.polygon(ring, { color: isSel ? '#EC7C01' : (isPeak ? '#292935' : col), weight: isSel ? 5 : (isPeak ? 3 : (score <= 40 ? .6 : 1.2)), opacity: isPeak || isSel ? .9 : .55, fillColor: col, fillOpacity: isPeak ? .5 : (score <= 40 ? .1 : .3) }).addTo(polyLayer).on('click', function () { if (multiOn) { if (multiSel[h.hexagonId]) delete multiSel[h.hexagonId]; else multiSel[h.hexagonId] = true; drawHex(lastHex); renderMultiBar(); } else showHex(h); });
     });
     if (firstFit && bounds.length) { map.fitBounds(bounds, { padding: [10, 10] }); firstFit = false; }
     if (selectedHexId) { var nh = hx.filter(function (x) { return x.hexagonId === selectedHexId; })[0]; if (nh) { selectedHex = nh; renderHex(); } }
