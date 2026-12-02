@@ -94,7 +94,7 @@
     await pool(users, 2, async function (u) {
       try {
         await wait(); var trips = await api.driverTrips(u.ext, fromIso, toIso), q = qualify(c, trips, win.from, win.to);
-        if (!q.length) nt.push(u.phone || ''); else list.push({ u: q[0].driverId || u.id, p: u.phone, t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
+        if (!q.length) nt.push([u.phone || '', u.ext || '']); else list.push({ u: q[0].driverId || u.id, p: u.phone, e: u.ext || '', t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; failed++; }
       done++; if (done % 10 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length + etaText(users.length - done, RATE.scan));
     });
@@ -202,7 +202,7 @@
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
       '<div class="hint">التعويض والاعتماد يُنفَّذان رحلة برحلة وببطء متعمّد (حد أقصى ' + RATE.comp + ' طلباً في الدقيقة) حتى لا يتأثر النظام، ويمكن إيقافهما واستكمالهما لاحقاً. أو نزّل التقرير وسلّمه للقسم المسؤول.</div>' +
       '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn cta" id="resAppBtn" type="button" disabled>اعتماد التعويضات…</button><button class="btn cta" id="resXlsx" type="button" disabled>تنزيل التقرير Excel</button><button class="btn" id="resPrint" type="button" disabled>طباعة التقرير</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
-      '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option></select>' +
+      '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option><option value="miss">الذين لم ينجزوا (رقم الهاتف + ID الكابتن)</option></select>' +
       '<div class="hint" style="margin:6px 0">اختر مسابقة واحدة أو أكثر أو الكل. في تقرير التعويضات اكتب المبلغ لكل رحلة. المسابقات التي لم تُحسب نتائجها تُحسب تلقائياً.</div><div id="pkList" class="resBox" style="max-height:320px"></div><div id="pkMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="pkXlsx" type="button">تنزيل Excel</button><button class="btn cta" id="pkAppr" type="button">اعتماد التعويضات…</button><button class="btn" id="pkPrint" type="button">طباعة</button><button class="btn" id="pkAll" type="button">تحديد الكل</button><button class="btn" id="pkClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
@@ -486,17 +486,17 @@
   function convXlsxBytes(cs, now) {
     var H = function (t) { return { v: t, s: 1 }; };
     var sum = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('مدة المسابقة'), H('نصف القطر (كم)'), H('المكافأة المكتوبة'), H('وصلهم الإشعار'), H('أنجزوا رحلات'), H('لم ينجزوا'), H('تعذّر فحصهم'), H('نسبة الإنجاز %'), H('عدد الرحلات'), H('متوسط الرحلات للكابتن')]];
-    var det = [[H('المسابقة'), H('رقم الهاتف'), H('الحالة'), H('عدد الرحلات في المنطقة')]], T = { reached: 0, took: 0, none: 0, failed: 0, trips: 0 }, missing = 0;
+    var det = [[H('المسابقة'), H('رقم الهاتف'), H('ID الكابتن'), H('الحالة'), H('عدد الرحلات في المنطقة')]], T = { reached: 0, took: 0, none: 0, failed: 0, trips: 0 }, missing = 0;
     cs.forEach(function (c) {
       var v = conv(c), s = c.res || {};
       sum.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), c.quick || '', Number(c.radius) || '', (c.amount || '') + ' ' + (c.unit || ''), v.reached, v.took, v.none, v.failed, v.pct, v.trips, v.avg]);
       ['reached', 'took', 'none', 'failed', 'trips'].forEach(function (k) { T[k] += v[k]; });
-      (s.list || []).forEach(function (x) { det.push([c.group || '', x.p || '', 'أنجز رحلات', x.t.length]); });
-      if (s.nt) s.nt.forEach(function (p) { det.push([c.group || '', p || '', 'لم ينجز', 0]); }); else if (v.none) missing++;
+      (s.list || []).forEach(function (x) { det.push([c.group || '', x.p || '', x.e || '', 'أنجز رحلات', x.t.length]); });
+      if (s.nt) missRows(c).forEach(function (m) { det.push([c.group || '', m.p, m.e, 'لم ينجز', 0]); }); else if (v.none) missing++;
     });
     sum.push([{ v: 'الإجمالي', s: 3 }, '', '', '', '', '', { v: T.reached, s: 3 }, { v: T.took, s: 3 }, { v: T.none, s: 3 }, { v: T.failed, s: 3 }, { v: T.reached ? Math.round(T.took / T.reached * 1000) / 10 : 0, s: 3 }, { v: T.trips, s: 3 }, '']);
-    if (missing) det.push([{ v: 'ملاحظة', s: 3 }, 'قائمة من لم ينجز غير محفوظة لـ ' + missing + ' مسابقة (نتائج قديمة): اضغط «احسب النتائج» لها مرة أخرى.', '', '']);
-    return packXlsx([{ name: 'ملخص الإنجاز', rows: sum, widths: [14, 22, 17, 12, 12, 16, 14, 14, 12, 12, 14, 12, 16] }, { name: 'الكباتن', rows: det, widths: [14, 20, 14, 18] }]);
+    if (missing) det.push([{ v: 'ملاحظة', s: 3 }, 'قائمة من لم ينجز غير محفوظة لـ ' + missing + ' مسابقة (نتائج قديمة): اضغط «احسب النتائج» لها مرة أخرى.', '', '', '']);
+    return packXlsx([{ name: 'ملخص الإنجاز', rows: sum, widths: [14, 22, 17, 12, 12, 16, 14, 14, 12, 12, 14, 12, 16] }, { name: 'الكباتن', rows: det, widths: [14, 20, 14, 14, 18] }]);
   }
   function convHTML(cs, now) {
     var T = { reached: 0, took: 0, none: 0, failed: 0, trips: 0 };
@@ -515,6 +515,35 @@
       '<div class="kpis"><div><b>' + cs.length + '</b><span>مسابقة</span></div><div><b>' + T.reached + '</b><span>كابتن وصلهم الإشعار</span></div><div><b>' + T.took + '</b><span>أنجزوا رحلات في المنطقة</span></div><div><b>' + T.none + '</b><span>لم ينجزوا</span></div><div><b>' + pct + '%</b><span>نسبة الإنجاز</span></div><div><b>' + T.trips + '</b><span>رحلة مؤهلة</span></div></div>' +
       '<table><tr><th>المسابقة</th><th>أُرسلت</th><th>وصلهم الإشعار</th><th>أنجزوا رحلات</th><th>لم ينجزوا</th><th>نسبة الإنجاز</th><th>عدد الرحلات</th></tr>' + (rows || '<tr><td colspan="7">لا توجد مسابقات</td></tr>') + '</table>' +
       '<div class="foot">«وصلهم الإشعار» = أعضاء قروب المسابقة. «أنجزوا» = كابتن أكمل رحلة بدأت أثناء المسابقة وانطلقت من داخل نصف القطر. «لم ينجزوا» = الباقون (بدون من تعذّر فحصهم).</div></body></html>';
+  }
+
+  // ---------- captains who received the contest and did not complete it: phone + captain ID ----------
+  function missRows(c) { // old results stored phones only (strings); new ones [phone, id]
+    return ((c.res && c.res.nt) || []).map(function (x) { return Array.isArray(x) ? { p: x[0] || '', e: x[1] || '' } : { p: x || '', e: '' }; });
+  }
+  function missStale(cs) { return cs.filter(function (c) { return conv(c).none > 0 && (!c.res.nt || missRows(c).some(function (m) { return !m.e; })); }).map(function (c) { return c.group; }); }
+  function missXlsxBytes(cs, now) {
+    var H = function (t) { return { v: t, s: 1 }; };
+    var rows = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('ID الكابتن')]], sum = [[H('المسابقة'), H('المنطقة'), H('وصلهم الإشعار'), H('أنجزوا'), H('لم ينجزوا'), H('تعذّر فحصهم'), H('عدد الأسماء في القائمة')]], tot = 0;
+    cs.forEach(function (c) {
+      var v = conv(c), ms = missRows(c); tot += ms.length;
+      ms.forEach(function (m) { rows.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), m.p, m.e]); });
+      sum.push([c.group || '', c.area || '', v.reached, v.took, v.none, v.failed, ms.length]);
+    });
+    rows.push([{ v: 'الإجمالي', s: 3 }, '', '', { v: tot + ' كابتن', s: 3 }, '']);
+    return packXlsx([{ name: 'لم ينجزوا', rows: rows, widths: [14, 22, 17, 20, 16] }, { name: 'الملخص', rows: sum, widths: [14, 22, 14, 12, 12, 12, 18] }]);
+  }
+  function missHTML(cs, now) {
+    var secs = cs.map(function (c) {
+      var ms = missRows(c), v = conv(c);
+      return '<section><h2>' + esc(c.group || '') + ' · ' + esc(c.area || '') + '</h2><div class="meta">أُرسلت: ' + esc(c.sent ? hhmm(c.sent.ts) : '—') + ' · وصلهم الإشعار ' + v.reached + ' · أنجزوا ' + v.took + ' · لم ينجزوا ' + v.none + '</div>' +
+        (ms.length ? '<table><tr><th>#</th><th>رقم الهاتف</th><th>ID الكابتن</th></tr>' + ms.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(m.p || '—') + '</td><td dir="ltr">' + esc(m.e || '—') + '</td></tr>'; }).join('') + '</table>' : '<p class="meta">القائمة غير محفوظة لهذه المسابقة: اضغط «احسب النتائج» لها مرة أخرى.</p>') + '</section>';
+    }).join('');
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>الكباتن الذين لم ينجزوا المسابقة</title><style>' +
+      '@page{size:A4;margin:14mm}body{font:13px "Segoe UI",Tahoma,Arial,sans-serif;color:#292935;margin:0}header{background:#043CA1;color:#fff;padding:14px 18px;border-bottom:5px solid #EC7C01}header h1{margin:0;font-size:20px}header div{opacity:.9;margin-top:4px}' +
+      'section{padding:10px 18px}h2{font-size:16px;color:#043CA1;margin:8px 0 2px}.meta{color:#464555;margin:2px 0 6px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #C9CDDA;padding:3px 6px;text-align:center}th{background:#E8EEFB}tr{page-break-inside:avoid}@media print{.noprint{display:none}}</style></head><body>' +
+      '<header><h1>الكباتن الذين وصلهم الإشعار ولم ينجزوا المسابقة</h1><div>Petra Ride · Supply &amp; Control Tower · أُعدّ في ' + esc(hhmm(now || Date.now())) + '</div></header>' +
+      '<div class="noprint" style="padding:8px 18px"><button onclick="window.print()" style="padding:8px 16px;font-size:14px">طباعة</button></div>' + (secs || '<p style="padding:18px">لا توجد مسابقات.</p>') + '</body></html>';
   }
 
   // ---------- choose which contests go into the report ----------
@@ -537,7 +566,7 @@
     $('pkAll').textContent = 'تحديد الكل'; $('resPick').hidden = false; pkTypeChange();
   }
   function pkTypeChange() {
-    var cv = $('pkType').value === 'conv'; $('pkAppr').hidden = cv;
+    var cv = $('pkType').value !== 'comp'; $('pkAppr').hidden = cv;
     [].forEach.call($('pkList').querySelectorAll('input[data-amt]'), function (b) { b.style.display = cv ? 'none' : ''; });
   }
   function onPkAll() {
@@ -550,13 +579,13 @@
     var w = null;
     if (kind === 'print') { w = window.open('', '_blank'); if (!w) { env.toast('اسمح بالنوافذ المنبثقة لطباعة التقرير'); running = false; $('pkXlsx').disabled = false; $('pkPrint').disabled = false; msg.textContent = ''; return; } }
     try {
-      var cv = $('pkType').value === 'conv';
+      var ty = $('pkType').value, cv = ty !== 'comp';
       await prepare(cs, cv ? {} : pkAmts(), function (t) { msg.textContent = t; });
       var noAmt = cv ? [] : cs.filter(function (c) { return !amtOf(c) && c.res && c.res.trips; }).map(function (c) { return c.group; });
-      var pre = cv ? 'Reach_and_trips_' : 'Compensations_';
-      if (kind === 'xlsx') { var nm = cs.length === 1 ? stampName(pre + (cs[0].group || 'contest')) : stampName(pre + cs.length + '_contests'); if (cv) downloadBytes(convXlsxBytes(cs, Date.now()), nm, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); else exportXlsx(cs, nm); }
-      else { w.document.open(); w.document.write(cv ? convHTML(cs, Date.now()) : reportHTML(cs, Date.now())); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500); }
-      msg.className = 'dmsg ' + (noAmt.length ? '' : 'ok'); msg.textContent = (kind === 'xlsx' ? 'تم تنزيل الملف' : 'فُتح التقرير للطباعة') + ' (' + cs.length + ' مسابقة).' + (noAmt.length ? '\nلم يُكتب مبلغ لـ: ' + noAmt.join('، ') + ' (ستظهر المبالغ فارغة).' : '');
+      var pre = ty === 'miss' ? 'Not_completed_' : cv ? 'Reach_and_trips_' : 'Compensations_', XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      if (kind === 'xlsx') { var nm = cs.length === 1 ? stampName(pre + (cs[0].group || 'contest')) : stampName(pre + cs.length + '_contests'); if (ty === 'miss') downloadBytes(missXlsxBytes(cs, Date.now()), nm, XL); else if (cv) downloadBytes(convXlsxBytes(cs, Date.now()), nm, XL); else exportXlsx(cs, nm); }
+      else { w.document.open(); w.document.write(ty === 'miss' ? missHTML(cs, Date.now()) : cv ? convHTML(cs, Date.now()) : reportHTML(cs, Date.now())); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500); }
+      msg.className = 'dmsg ' + (noAmt.length ? '' : 'ok'); msg.textContent = (kind === 'xlsx' ? 'تم تنزيل الملف' : 'فُتح التقرير للطباعة') + ' (' + cs.length + ' مسابقة).' + (noAmt.length ? '\nلم يُكتب مبلغ لـ: ' + noAmt.join('، ') + ' (ستظهر المبالغ فارغة).' : '') + (cv && missStale(cs).length ? '\nالقائمة غير كاملة (هاتف/ID) لـ: ' + missStale(cs).join('، ') + ' — افتح المسابقة واضغط «احسب النتائج» لها مرة أخرى.' : '');
     } catch (e) {
       if (w) { try { w.close(); } catch (x) {} }
       msg.className = 'dmsg err'; msg.textContent = 'تعذّر: ' + ((e && e.code === 'NO_TOKEN') ? 'سجّل الدخول للوحة الإدارة أولاً.' : (e && e.message) || e);
@@ -590,5 +619,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
