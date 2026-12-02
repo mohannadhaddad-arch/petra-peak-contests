@@ -180,10 +180,19 @@
     for (;;) {
       var j = await call('GET', '/groups/' + encodeURIComponent(groupId) + '/users', { params: { page: page, perPage: 500 } });
       var d = (j && j.data && j.data.data) || {}, us = d.users || [];
-      us.forEach(function (u) { out.push({ id: u.id, ext: String(u.external_id || ''), phone: u.phone_number || '' }); });
+      us.forEach(function (u) { out.push({ id: u.id, ext: String(u.external_id || ''), phone: u.phone_number || '', name: String(u.full_name || u.name || [u.first_name, u.last_name].filter(Boolean).join(' ') || '').trim() }); });
       if (!us.length || out.length >= (d.total || 0) || page > 40) break; page++;
     }
     return out;
+  };
+  Api.driverLicenseType = async function (driverId) { // 'PSMA' | 'LTRC (SMA…)' | 'Not Licensed' | null (could not read)
+    try {
+      var j = await call('GET', '/drivers/' + encodeURIComponent(driverId) + '/licenses'), ls = j && j.data && Array.isArray(j.data) ? j.data : [], l = ls[0];
+      if (!l) return 'Not Licensed';
+      if (!(new Date(l.expiry_date).getTime() > Date.now())) return 'Not Licensed';
+      var pf = String(l.reference_number || '').split('_')[0].trim().toUpperCase();
+      return pf === 'PSMA' ? 'PSMA' : (pf ? 'LTRC (' + pf + ')' : 'LTRC');
+    } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; return null; }
   };
   Api.driverTrips = async function (ext, fromIso, toIso) {
     var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};

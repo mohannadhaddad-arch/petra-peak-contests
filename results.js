@@ -55,7 +55,7 @@
 
   var TX_TYPE = 'Driver Bonus';
   // requests per minute sent to the dashboard (scan = trips lookups, comp = create/check, appr = approve/list)
-  var RATE = { scan: 150, comp: 20, appr: 20 };
+  var RATE = { scan: 150, comp: 20, appr: 20, lic: 60 };
   function gate(perMin) { // one request at most every 60000/perMin ms, shared by every caller of the same gate
     var gap = 60000 / perMin, next = 0;
     return async function () { var now = Date.now(), at = Math.max(now, next); next = at + gap; if (at > now) await new Promise(function (r) { setTimeout(r, at - now); }); };
@@ -94,7 +94,7 @@
     await pool(users, 2, async function (u) {
       try {
         await wait(); var trips = await api.driverTrips(u.ext, fromIso, toIso), q = qualify(c, trips, win.from, win.to);
-        if (!q.length) nt.push([u.phone || '', u.ext || '']); else list.push({ u: q[0].driverId || u.id, p: u.phone, e: u.ext || '', t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
+        if (!q.length) nt.push([u.phone || '', u.ext || '', u.name || '', u.id || '', '']); else list.push({ u: q[0].driverId || u.id, p: u.phone, e: u.ext || '', t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; failed++; }
       done++; if (done % 10 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length + etaText(users.length - done, RATE.scan));
     });
@@ -196,12 +196,15 @@
       '<div id="resInfo" class="summary"></div>' +
       '<label for="resMode">فترة حساب الرحلات</label><select id="resMode"><option value="duration">خلال مدة المسابقة</option><option value="now">من الإرسال حتى الآن</option></select>' +
       '<button class="btn block" id="resRun" type="button" style="margin-top:8px">احسب النتائج</button>' +
-      '<div id="resProg" class="dmsg"></div><div id="resStats" class="count" hidden></div><div id="resList"></div>' +
+      '<div id="resProg" class="dmsg"></div><div id="resStats" class="count" hidden></div><button class="btn block" id="resMissBtn" type="button" style="margin-top:6px" disabled>عرض من لم ينجز: الهاتف + ID + الاسم</button><div id="resList"></div>' +
       '<label for="resAmt">مبلغ التعويض لكل رحلة (دينار)</label><input id="resAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="اكتب المبلغ" disabled>' +
       '<div id="resTotal" class="hint"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
       '<div class="hint">التعويض والاعتماد يُنفَّذان رحلة برحلة وببطء متعمّد (حد أقصى ' + RATE.comp + ' طلباً في الدقيقة) حتى لا يتأثر النظام، ويمكن إيقافهما واستكمالهما لاحقاً. أو نزّل التقرير وسلّمه للقسم المسؤول.</div>' +
       '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn cta" id="resAppBtn" type="button" disabled>اعتماد التعويضات…</button><button class="btn cta" id="resXlsx" type="button" disabled>تنزيل التقرير Excel</button><button class="btn" id="resPrint" type="button" disabled>طباعة التقرير</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
+      '<div id="resMiss" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead" id="rmTitle">الذين لم ينجزوا</div><div class="dbody">' +
+      '<input id="rmSearch" type="search" placeholder="بحث بالهاتف أو الـ ID أو الاسم" style="width:100%"><div id="rmCount" class="hint" style="margin:6px 0"></div><div id="rmList" class="resBox" style="max-height:380px"></div><div id="rmMsg" class="dmsg"></div></div>' +
+      '<div class="dfoot"><button class="btn cta" id="rmLic" type="button">جلب الترخيص (Licensed + النوع)</button><button class="btn cta" id="rmCopy" type="button">نسخ القائمة</button><button class="btn cta" id="rmXlsx" type="button">تنزيل Excel</button><button class="btn" id="rmClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option><option value="miss">الذين لم ينجزوا (رقم الهاتف + ID الكابتن)</option></select>' +
       '<div class="hint" style="margin:6px 0">اختر مسابقة واحدة أو أكثر أو الكل. في تقرير التعويضات اكتب المبلغ لكل رحلة. المسابقات التي لم تُحسب نتائجها تُحسب تلقائياً.</div><div id="pkList" class="resBox" style="max-height:320px"></div><div id="pkMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="pkXlsx" type="button">تنزيل Excel</button><button class="btn cta" id="pkAppr" type="button">اعتماد التعويضات…</button><button class="btn" id="pkPrint" type="button">طباعة</button><button class="btn" id="pkAll" type="button">تحديد الكل</button><button class="btn" id="pkClose" type="button">إغلاق</button></div></div></div>' +
@@ -210,6 +213,12 @@
       '<div id="resAppr" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد اعتماد التعويضات</div><div class="dbody"><div id="resASum" class="summary"></div><div id="resAWarn" class="resWarn"></div><div id="resAMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="resAYes" type="button">نعم، أنا متأكد، اعتمد</button><button class="btn" id="resANo" type="button">إلغاء</button></div></div></div>';
     while (d.firstChild) document.body.appendChild(d.firstChild);
+    $('resMissBtn').addEventListener('click', showMiss);
+    $('rmClose').addEventListener('click', function () { $('resMiss').hidden = true; });
+    $('rmSearch').addEventListener('input', renderMiss);
+    $('rmCopy').addEventListener('click', copyMiss);
+    $('rmLic').addEventListener('click', fetchLic);
+    $('rmXlsx').addEventListener('click', function () { if (cur) { downloadBytes(missXlsxBytes([cur], Date.now()), stampName('Not_completed_' + (cur.group || 'contest')), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); } });
     $('resClose').addEventListener('click', function () { if (!running) $('resModal').hidden = true; });
     $('resRun').addEventListener('click', onRun);
     $('resAmt').addEventListener('input', onAmt);
@@ -237,6 +246,7 @@
   }
   function renderStats() {
     var c = cur, r = c.res, box = $('resStats'), list = $('resList');
+    $('resMissBtn').disabled = !r || !(conv(c).none > 0);
     if (!r) { box.hidden = true; list.innerHTML = ''; ['resPrint', 'resXlsx', 'resComp', 'resAppBtn'].forEach(function (k) { $(k).disabled = true; }); $('resAmt').disabled = true; $('resAmt').value = ''; renderTotal(); return; }
     $('resAmt').disabled = false; if (document.activeElement !== $('resAmt')) $('resAmt').value = amtOf(c) || '';
     var done = doneCount(c), ap = apprCount(c), left = todoTrips(c).length;
@@ -519,25 +529,25 @@
 
   // ---------- captains who received the contest and did not complete it: phone + captain ID ----------
   function missRows(c) { // old results stored phones only (strings); new ones [phone, id]
-    return ((c.res && c.res.nt) || []).map(function (x) { return Array.isArray(x) ? { p: x[0] || '', e: x[1] || '' } : { p: x || '', e: '' }; });
+    return ((c.res && c.res.nt) || []).map(function (x, i) { return Array.isArray(x) ? { p: x[0] || '', e: x[1] || '', n: x[2] || '', u: x[3] || '', l: x[4] || '', i: i } : { p: x || '', e: '', n: '', u: '', l: '', i: i }; });
   }
   function missStale(cs) { return cs.filter(function (c) { return conv(c).none > 0 && (!c.res.nt || missRows(c).some(function (m) { return !m.e; })); }).map(function (c) { return c.group; }); }
   function missXlsxBytes(cs, now) {
     var H = function (t) { return { v: t, s: 1 }; };
-    var rows = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('ID الكابتن')]], sum = [[H('المسابقة'), H('المنطقة'), H('وصلهم الإشعار'), H('أنجزوا'), H('لم ينجزوا'), H('تعذّر فحصهم'), H('عدد الأسماء في القائمة')]], tot = 0;
+    var rows = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('ID الكابتن'), H('اسم الكابتن'), H('الترخيص')]], sum = [[H('المسابقة'), H('المنطقة'), H('وصلهم الإشعار'), H('أنجزوا'), H('لم ينجزوا'), H('تعذّر فحصهم'), H('عدد الأسماء في القائمة')]], tot = 0;
     cs.forEach(function (c) {
       var v = conv(c), ms = missRows(c); tot += ms.length;
-      ms.forEach(function (m) { rows.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), m.p, m.e]); });
+      ms.forEach(function (m) { rows.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), m.p, m.e, m.n, licText(m.l)]); });
       sum.push([c.group || '', c.area || '', v.reached, v.took, v.none, v.failed, ms.length]);
     });
-    rows.push([{ v: 'الإجمالي', s: 3 }, '', '', { v: tot + ' كابتن', s: 3 }, '']);
-    return packXlsx([{ name: 'لم ينجزوا', rows: rows, widths: [14, 22, 17, 20, 16] }, { name: 'الملخص', rows: sum, widths: [14, 22, 14, 12, 12, 12, 18] }]);
+    rows.push([{ v: 'الإجمالي', s: 3 }, '', '', { v: tot + ' كابتن', s: 3 }, '', '', '']);
+    return packXlsx([{ name: 'لم ينجزوا', rows: rows, widths: [14, 22, 17, 20, 16, 26, 20] }, { name: 'الملخص', rows: sum, widths: [14, 22, 14, 12, 12, 12, 18] }]);
   }
   function missHTML(cs, now) {
     var secs = cs.map(function (c) {
       var ms = missRows(c), v = conv(c);
       return '<section><h2>' + esc(c.group || '') + ' · ' + esc(c.area || '') + '</h2><div class="meta">أُرسلت: ' + esc(c.sent ? hhmm(c.sent.ts) : '—') + ' · وصلهم الإشعار ' + v.reached + ' · أنجزوا ' + v.took + ' · لم ينجزوا ' + v.none + '</div>' +
-        (ms.length ? '<table><tr><th>#</th><th>رقم الهاتف</th><th>ID الكابتن</th></tr>' + ms.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(m.p || '—') + '</td><td dir="ltr">' + esc(m.e || '—') + '</td></tr>'; }).join('') + '</table>' : '<p class="meta">القائمة غير محفوظة لهذه المسابقة: اضغط «احسب النتائج» لها مرة أخرى.</p>') + '</section>';
+        (ms.length ? '<table><tr><th>#</th><th>رقم الهاتف</th><th>ID الكابتن</th><th>اسم الكابتن</th><th>الترخيص</th></tr>' + ms.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(m.p || '—') + '</td><td dir="ltr">' + esc(m.e || '—') + '</td><td>' + esc(m.n || '—') + '</td><td>' + esc(licText(m.l) || '—') + '</td></tr>'; }).join('') + '</table>' : '<p class="meta">القائمة غير محفوظة لهذه المسابقة: اضغط «احسب النتائج» لها مرة أخرى.</p>') + '</section>';
     }).join('');
     return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>الكباتن الذين لم ينجزوا المسابقة</title><style>' +
       '@page{size:A4;margin:14mm}body{font:13px "Segoe UI",Tahoma,Arial,sans-serif;color:#292935;margin:0}header{background:#043CA1;color:#fff;padding:14px 18px;border-bottom:5px solid #EC7C01}header h1{margin:0;font-size:20px}header div{opacity:.9;margin-top:4px}' +
@@ -546,6 +556,47 @@
       '<div class="noprint" style="padding:8px 18px"><button onclick="window.print()" style="padding:8px 16px;font-size:14px">طباعة</button></div>' + (secs || '<p style="padding:18px">لا توجد مسابقات.</p>') + '</body></html>';
   }
 
+  // ---------- viewer: captains who did not complete (phone + captain ID + name) ----------
+  function licText(l) { return !l ? '' : l === 'Not Licensed' ? 'Not Licensed' : 'Licensed · ' + l; }
+  var licRun = false, licStop = false;
+  async function fetchLic() { // one request per captain who did not complete, at most RATE.lic per minute, stoppable and resumable
+    if (licRun) { licStop = true; $('rmLic').textContent = 'سيتوقف بعد الطلب الحالي…'; return; }
+    var c = cur, all = missRows(c), todo = all.filter(function (m) { return !m.l && m.u; }), msg = $('rmMsg');
+    if (!todo.length) { msg.className = 'dmsg'; msg.textContent = all.some(function (m) { return !m.l; }) ? 'لا يمكن جلب الترخيص لهذه النتائج (قديمة): أغلق النافذة واضغط «احسب النتائج» مرة أخرى.' : 'الترخيص مجلوب لكل القائمة.'; return; }
+    licRun = true; licStop = false; $('rmLic').textContent = 'إيقاف'; var wait = gate(RATE.lic), ok = 0, fail = 0, streak = 0;
+    for (var k = 0; k < todo.length && !licStop; k++) {
+      try {
+        await wait(); var t = await env.api.driverLicenseType(todo[k].u);
+        if (t) { c.res.nt[todo[k].i][4] = t; ok++; streak = 0; } else { fail++; streak++; }
+      } catch (e) { fail++; streak = 3; }
+      if (streak >= 3) break;
+      msg.className = 'dmsg'; msg.textContent = 'جلب الترخيص: ' + (ok + fail) + ' / ' + todo.length + etaText(todo.length - ok - fail, RATE.lic) + ' (حد أقصى ' + RATE.lic + ' طلباً في الدقيقة)';
+      if (ok % 10 === 0) { renderMiss(); await env.save(c); }
+    }
+    licRun = false; $('rmLic').textContent = 'جلب الترخيص (Licensed + النوع)'; renderMiss(); await env.save(c);
+    msg.className = fail ? 'dmsg err' : 'dmsg ok'; msg.textContent = 'تم جلب ' + ok + ' ترخيص' + (fail ? ' · تعذّر ' + fail + (streak >= 3 ? ' (توقف بعد إخفاقات متتالية)' : '') : '') + (licStop ? ' · أُوقف يدوياً، اضغط مرة أخرى للاستكمال' : '');
+  }
+  function showMiss() {
+    if (!cur || !cur.res) return; $('rmSearch').value = ''; $('rmMsg').textContent = '';
+    $('rmTitle').textContent = 'لم ينجزوا · ' + (cur.group || ''); renderMiss(); $('resMiss').hidden = false;
+  }
+  function missFiltered() {
+    var q = ($('rmSearch').value || '').trim().toLowerCase();
+    return missRows(cur).filter(function (m) { return !q || (m.p + ' ' + m.e + ' ' + m.n).toLowerCase().indexOf(q) >= 0; });
+  }
+  function renderMiss() {
+    var all = missRows(cur), ms = missFiltered(), v = conv(cur);
+    $('rmCount').textContent = all.length ? ('العدد: ' + ms.length + (ms.length !== all.length ? ' من ' + all.length : '') + ' · وصلهم الإشعار ' + v.reached + ' · أنجز ' + v.took + ' · لم ينجز ' + v.none) : 'القائمة غير محفوظة لهذه المسابقة: أغلق النافذة واضغط «احسب النتائج» مرة أخرى.';
+    $('rmList').innerHTML = all.length ? '<table class="resT"><tr><th>#</th><th>الهاتف</th><th>ID</th><th>الاسم</th><th>الترخيص</th></tr>' + ms.map(function (m, i) {
+      return '<tr><td>' + (i + 1) + '</td><td dir="ltr" style="text-align:right">' + esc(m.p || '—') + '</td><td dir="ltr" style="text-align:right">' + esc(m.e || '—') + '</td><td>' + esc(m.n || '—') + '</td><td>' + esc(licText(m.l) || '—') + '</td></tr>'; }).join('') + '</table>' : '';
+    $('rmCopy').disabled = !ms.length;
+  }
+  function copyMiss() {
+    var ms = missFiltered(), txt = ['الهاتف\tID الكابتن\tالاسم\tالترخيص'].concat(ms.map(function (m) { return [m.p, m.e, m.n, licText(m.l)].join('\t'); })).join('\n');
+    function ok() { $('rmMsg').className = 'dmsg ok'; $('rmMsg').textContent = 'تم نسخ ' + ms.length + ' سطر. الصقه في Excel أو أي ملف.'; }
+    function fb() { var t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch (e) { $('rmMsg').textContent = 'تعذّر النسخ، استخدم Excel.'; } t.remove(); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, fb); else fb();
+  }
   // ---------- choose which contests go into the report ----------
   function pkSent() { return env.getState().contests.filter(function (c) { return c.sent; }); }
   function pkChosen() {
