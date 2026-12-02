@@ -189,6 +189,25 @@
     var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};
     return (d.trips || []).map(function (t) { var pk = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { number: String(t.number), createdAt: t.createdAt, lat: Number(pk.latitude), lng: Number(pk.longitude), driverId: t.driver && t.driver.id }; });
   };
+  Api.compensationsForTrip = async function (tripNumber) {
+    var j = await call('GET', '/compensations/', { params: { tripId: String(tripNumber), size: 20 } });
+    return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; });
+  };
+  Api.compensationsList = async function (params) {
+    var j = await call('GET', '/compensations/', { params: params }), d = (j && j.data) || {};
+    return { total: Number(d.total) || 0, items: (d.compensations || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; }) };
+  };
+  // real compensation (same call as the dashboard's Create Compensation form); only with confirmed:true
+  Api.createCompensation = async function (payload, guard) {
+    if (!guard || guard.confirmed !== true) throw new Error('التعويض يحتاج تأكيداً من المستخدم');
+    var j = await call('POST', '/compensations/', { body: payload }); return (j && j.data) || j;
+  };
+  // approve a pending compensation (same call as the dashboard's Approve item); only with confirmed:true
+  Api.approveCompensation = async function (id, guard) {
+    if (!guard || guard.confirmed !== true) throw new Error('الاعتماد يحتاج تأكيداً من المستخدم');
+    var j = await call('POST', '/compensations/transition', { body: { action: 'approve', compensationId: id } }); return (j && j.data) || j;
+  };
+
   // ---- names from the dashboard: the area of a point, and search by name ----
   function pickName(o, depth) {
     depth = depth || 0; if (o == null || depth > 3) return null;
@@ -802,7 +821,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; } save(); renderLog(); return Promise.resolve(); } });
+  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   askSync(800);
