@@ -194,6 +194,14 @@
       return pf === 'PSMA' ? 'PSMA' : (pf ? 'LTRC (' + pf + ')' : 'LTRC');
     } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; return null; }
   };
+  Api.zoneTrips = async function (zone, fromIso, toIso, page) { // one page (200) of every request in the zone, any state
+    var j = await call('GET', '/trips', { params: { zone: zone, from: fromIso, to: toIso, size: 200, page: page } }), d = (j && j.data) || {};
+    return { total: Number(d.total) || 0, trips: (d.trips || []).map(function (t) { var p = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { state: String(t.state || t.status || '').toUpperCase(), createdAt: t.createdAt, lat: Number(p.latitude), lng: Number(p.longitude) }; }) };
+  };
+  Api.zoneCount = async function (zone, fromIso, toIso, state) { // only the total (size 1): requests in the zone, optionally one state
+    var pr = { zone: zone, from: fromIso, to: toIso, size: 1, page: 1 }; if (state) pr.state = state;
+    var j = await call('GET', '/trips', { params: pr }), d = (j && j.data) || {}; return Number(d.total) || 0;
+  };
   Api.driverTrips = async function (ext, fromIso, toIso) {
     var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};
     return (d.trips || []).map(function (t) { var pk = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { number: String(t.number), createdAt: t.createdAt, lat: Number(pk.latitude), lng: Number(pk.longitude), driverId: t.driver && t.driver.id }; });
@@ -830,7 +838,7 @@
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKR.init({ getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
+  PKR.init({ zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
   askSync(800);
