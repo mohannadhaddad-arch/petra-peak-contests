@@ -208,7 +208,7 @@
   };
   Api.compensationsForTrip = async function (tripNumber) {
     var j = await call('GET', '/compensations/', { params: { tripId: String(tripNumber), size: 20 } });
-    return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; });
+    return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount, note: c.note || c.description || c.reason || c.comment || '' }; });
   };
   Api.compensationsList = async function (params) {
     var j = await call('GET', '/compensations/', { params: params }), d = (j && j.data) || {};

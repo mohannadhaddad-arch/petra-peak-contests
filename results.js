@@ -106,14 +106,29 @@
     return res;
   }
   // skip trips that already have a DRIVER compensation for that captain on the dashboard
+  var foundInfo = {};
+  // why a trip was skipped: another contest of this log, the same contest, or something else on the dashboard
+  function skipReason(c, n, x) {
+    var st = env.getState ? env.getState() : { contests: [] }, other = null;
+    (st.contests || []).forEach(function (k) { if (!other && k.id !== c.id && k.comp && k.comp.done && k.comp.done[n] && !k.comp.done[n].existing) other = k; });
+    var note = String((x && x.note) || '').trim(), m = /^Peak contest\s*(.*)$/i.exec(note), why;
+    if (other) why = 'مسابقة «' + (other.group || '') + '» (من سجلك)';
+    else if (m && m[1] === (c.group || '')) why = 'هذه المسابقة نفسها (أُنشئ تعويضها سابقاً)';
+    else if (m) why = 'مسابقة «' + m[1] + '» (غالباً من زميل)';
+    else if (note) why = 'من لوحة الإدارة: ' + note;
+    else why = 'تعويض سابق في لوحة الإدارة (بدون وصف)';
+    var extra = []; if (x && x.state) extra.push(x.state); if (x && x.amount != null && x.amount !== '') extra.push(x.amount);
+    return why + (extra.length ? ' · ' + extra.join(' · ') : '');
+  }
   async function findExisting(items, onProgress, wait) {
-    var found = {}, done = 0;
+    var found = {}, done = 0; foundInfo = {};
     await pool(items, 1, async function (it) {
       if (stopReq) return;
       try {
         if (wait) await wait();
         var cs = await env.api.compensationsForTrip(it.n);
-        if (cs.some(function (x) { return x.type === 'DRIVER' && x.external_id === it.u; })) found[it.n] = true;
+        var hit = cs.filter(function (x) { return x.type === 'DRIVER' && x.external_id === it.u; })[0];
+        if (hit) { found[it.n] = true; foundInfo[it.n] = hit; }
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; found[it.n] = 'unknown'; }
       done++; onProgress('فحص التعويضات السابقة: ' + done + ' / ' + items.length + etaText(items.length - done, RATE.comp));
     });
@@ -286,7 +301,8 @@
     try {
       var all = todoTrips(cur), g = gate(RATE.comp), found = await findExisting(all, function (t) { prog.textContent = t; }, g);
       var dup = 0, unk = 0, items = all.filter(function (it) { var f = found[it.n]; if (f === true) { dup++; return false; } if (f) { unk++; return false; } return true; });
-      Object.keys(found).forEach(function (n) { if (found[n] === true) { cur.comp = cur.comp || { done: {}, total: 0 }; cur.comp.done[n] = { at: Date.now(), existing: true }; } });
+      var whyCount = {};
+      Object.keys(found).forEach(function (n) { if (found[n] === true) { cur.comp = cur.comp || { done: {}, total: 0 }; var w = skipReason(cur, n, foundInfo[n]); cur.comp.done[n] = { at: Date.now(), existing: true, why: w }; whyCount[w] = (whyCount[w] || 0) + 1; } });
       if ($('resOne').checked) items = items.slice(0, 1);
       prog.textContent = '';
       plan = { amount: amount, items: items, dup: dup, gate: g };
@@ -294,7 +310,7 @@
       $('resCSum').innerHTML = [['النوع', 'Driver · Add'], ['نوع المعاملة', TX_TYPE], ['عدد التعويضات', items.length + ' (رحلة واحدة لكل تعويض)'], ['عدد الكباتن', Object.keys(drivers).length], ['المبلغ لكل رحلة', money(amount) + ' دينار'], ['الإجمالي', '<b>' + money(amount * items.length) + ' دينار</b>'], ['السرعة', stepsMsg(items.length, RATE.comp)]]
         .map(function (r) { return '<div><b>' + r[0] + '</b><span>' + r[1] + '</span></div>'; }).join('');
       var warn = [];
-      if (dup) warn.push('تم تخطي ' + dup + ' رحلة لوجود تعويض سابق لها في لوحة الإدارة.');
+      if (dup) warn.push('تم تخطي ' + dup + ' رحلة لوجود تعويض سابق لها في لوحة الإدارة:\n' + Object.keys(whyCount).map(function (w) { return '• ' + whyCount[w] + ' — ' + w; }).join('\n') + '\n(التفاصيل لكل رحلة في عمود «سبب التخطي» بتقرير Excel.)');
       if (unk) warn.push('تعذّر التحقق من ' + unk + ' رحلة فتم تخطيها (أعد المحاولة لاحقاً).');
       if (amount >= 5) warn.push('تنبيه: المبلغ لكل رحلة ' + money(amount) + ' دينار، تأكد أنه صحيح.');
       if (amount * items.length >= 200) warn.push('تنبيه: الإجمالي كبير (' + money(amount * items.length) + ' دينار).');
@@ -360,12 +376,17 @@
   }
 
   // ---------- printable report ----------
+  function skipNote(c, x) {
+    var dm = doneMap(c), seen = {}, out = [];
+    x.trips.forEach(function (t) { if (dm[t] && dm[t].existing) { var w = dm[t].why || 'تعويض سابق في لوحة الإدارة'; if (!seen[w]) { seen[w] = 1; out.push(w); } } });
+    return out.length ? '<br><small style="color:#8a5a00">سبب التخطي: ' + out.map(esc).join(' | ') + '</small>' : '';
+  }
   function reportHTML(cs, now) {
     var grand = 0, grandTrips = 0, grandCap = 0;
     var secs = cs.map(function (c) {
       var rows = dueRows(c), r = c.res || {}, a = amtOf(c), tot = dueTotal(c), trips = r.trips || 0; grand += tot; grandTrips += trips; grandCap += rows.length;
       var body = rows.map(function (x, i) {
-        return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(x.p || '—') + '</td><td dir="ltr" class="tr">' + esc(x.trips.join(' ، ')) + '</td><td>' + x.n + '</td><td>' + (a ? money(x.amount) : '—') + '</td><td>' + esc(rowState(c, x)) + '</td></tr>';
+        return '<tr><td>' + (i + 1) + '</td><td dir="ltr">' + esc(x.p || '—') + '</td><td dir="ltr" class="tr">' + esc(x.trips.join(' ، ')) + '</td><td>' + x.n + '</td><td>' + (a ? money(x.amount) : '—') + '</td><td>' + esc(rowState(c, x)) + skipNote(c, x) + '</td></tr>';
       }).join('');
       return '<section><h2>' + esc(c.group || '') + ' · ' + esc(c.area || '') + '</h2>' +
         '<div class="meta">أُرسلت: ' + esc(c.sent ? hhmm(c.sent.ts) : '—') + ' · نصف القطر ' + esc(c.radius) + ' كم · المكافأة المكتوبة ' + esc((c.amount || '') + ' ' + (c.unit || '')) + ' لكل رحلة مكتملة</div>' +
@@ -443,7 +464,7 @@
   // sheets: 1) one row per qualifying trip  2) one row per captain (all chosen contests)  3) one row per contest
   function xlsxBytes(cs, now) {
     var H = function (t) { return { v: t, s: 1 }; };
-    var trips = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('رقم الرحلة'), H('وقت الرحلة'), H('المبلغ المستحق (دينار)'), H('الحالة')]];
+    var trips = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('رقم الهاتف'), H('رقم الرحلة'), H('وقت الرحلة'), H('المبلغ المستحق (دينار)'), H('الحالة'), H('سبب التخطي')]];
     var caps = {}, capOrder = [];
     var summary = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('نصف القطر (كم)'), H('المكافأة المكتوبة'), H('كباتن وصلتهم المسابقة'), H('كباتن أنجزوا'), H('رحلات مؤهلة'), H('المبلغ لكل رحلة'), H('المطلوب تعويضه (دينار)')]];
     var gTrips = 0, gTot = 0;
@@ -455,7 +476,7 @@
         var cp = caps[key]; if (cp.cs.indexOf(c.group) < 0) cp.cs.push(c.group);
         x.t.forEach(function (t, i) {
           n++; cp.n++; cp.amt += a;
-          trips.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), x.p || '', String(t), tstamp(x.tm && x.tm[i]), a ? { v: a, s: 2 } : '', dm[t] ? (dm[t].approvedAt ? 'معتمدة' : (dm[t].existing ? 'عُوّضت سابقاً' : 'عُوّضت · بانتظار الاعتماد')) : 'مستحقة']);
+          trips.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), x.p || '', String(t), tstamp(x.tm && x.tm[i]), a ? { v: a, s: 2 } : '', dm[t] ? (dm[t].approvedAt ? 'معتمدة' : (dm[t].existing ? 'عُوّضت سابقاً' : 'عُوّضت · بانتظار الاعتماد')) : 'مستحقة', dm[t] && dm[t].existing ? (dm[t].why || 'تعويض سابق في لوحة الإدارة') : '']);
         });
       });
       var tot = r3(a * n); gTrips += n; gTot += tot;
@@ -463,7 +484,7 @@
     });
     gTot = r3(gTot);
     summary.push([{ v: 'الإجمالي', s: 3 }, '', '', '', '', '', '', { v: gTrips, s: 3 }, '', { v: gTot, s: 3 }]);
-    trips.push([{ v: 'الإجمالي', s: 3 }, '', '', '', { v: gTrips + ' رحلة', s: 3 }, '', { v: gTot, s: 3 }, '']);
+    trips.push([{ v: 'الإجمالي', s: 3 }, '', '', '', { v: gTrips + ' رحلة', s: 3 }, '', { v: gTot, s: 3 }, '', '']);
     var capRows = [[H('رقم الهاتف'), H('عدد الرحلات'), H('المستحق (دينار)'), H('المسابقات')]];
     capOrder.sort(function (a, b) { return caps[b].n - caps[a].n; }).forEach(function (k) { var cp = caps[k]; capRows.push([cp.p, cp.n, { v: r3(cp.amt), s: 2 }, cp.cs.join(' ، ')]); });
     capRows.push([{ v: 'الإجمالي (' + capOrder.length + ' كابتن)', s: 3 }, { v: gTrips, s: 3 }, { v: gTot, s: 3 }, '']);
@@ -473,7 +494,7 @@
     var wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="الرحلات" sheetId="1" r:id="rId1"/><sheet name="لكل كابتن" sheetId="2" r:id="rId2"/><sheet name="الملخص" sheetId="3" r:id="rId3"/></sheets></workbook>';
     var wbr = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
     return zipStore([{ name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rels }, { name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: wbr }, { name: 'xl/styles.xml', data: STYLES },
-      { name: 'xl/worksheets/sheet1.xml', data: sheetXml(trips, [14, 22, 17, 17, 16, 17, 18, 26]) }, { name: 'xl/worksheets/sheet2.xml', data: sheetXml(capRows, [20, 12, 16, 30]) }, { name: 'xl/worksheets/sheet3.xml', data: sheetXml(summary, [14, 22, 17, 12, 16, 16, 12, 12, 14, 18]) }]);
+      { name: 'xl/worksheets/sheet1.xml', data: sheetXml(trips, [14, 22, 17, 17, 16, 17, 18, 26, 46]) }, { name: 'xl/worksheets/sheet2.xml', data: sheetXml(capRows, [20, 12, 16, 30]) }, { name: 'xl/worksheets/sheet3.xml', data: sheetXml(summary, [14, 22, 17, 12, 16, 16, 12, 12, 14, 18]) }]);
   }
   function downloadBytes(bytes, name, type) {
     var blob = new Blob([bytes], { type: type }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
@@ -868,5 +889,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
