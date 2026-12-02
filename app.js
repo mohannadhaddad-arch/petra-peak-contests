@@ -41,7 +41,7 @@
   // fill coordinates that a built-in place was saved without (by name)
   (function () { var ch = false; state.places.forEach(function (q) { if (q.lat == null || q.lng == null) { var d = PRESET_PLACES.filter(function (x) { return x.name === q.name && x.lat != null; })[0]; if (d) { q.lat = d.lat; q.lng = d.lng; ch = true; } } }); if (ch) LS.set(KEYS.state, state); })();
   if (!state.tomb || typeof state.tomb !== 'object') state.tomb = {};
-  var settings = Object.assign({ zone: '', minScore: 70, intervalSec: 60, sound: true, wake: false, dupMin: 60, maxPerDay: 10, schools: false }, LS.get(KEYS.settings, {}));
+  var settings = Object.assign({ zone: '', minScore: 70, intervalSec: 60, sound: true, wake: false, dupMin: 60, schools: false }, LS.get(KEYS.settings, {}));
   function save() { PKSync.stampState(state); LS.set(KEYS.state, state); askSync(); }
   function saveSettings() { LS.set(KEYS.settings, settings); }
 
@@ -194,13 +194,23 @@
       return pf === 'PSMA' ? 'PSMA' : (pf ? 'LTRC (' + pf + ')' : 'LTRC');
     } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; return null; }
   };
-  Api.zoneTrips = async function (zone, fromIso, toIso, page) { // one page (200) of every request in the zone, any state
-    var j = await call('GET', '/trips', { params: { zone: zone, from: fromIso, to: toIso, size: 200, page: page } }), d = (j && j.data) || {};
+  // a dropped connection ("Failed to fetch") is retried a couple of times; HTTP errors are not
+  async function netRetry(fn, what) {
+    for (var i = 0; i < 3; i++) {
+      try { return await fn(); } catch (e) {
+        if (!(e instanceof TypeError)) throw e;
+        await new Promise(function (r) { setTimeout(r, 1500 * (i + 1)); });
+      }
+    }
+    throw new Error('انقطع الاتصال أثناء جلب ' + what + ' (Failed to fetch) — أعد المحاولة بعد لحظات.');
+  }
+  Api.zoneTrips = async function (zone, fromIso, toIso, page) { // one page (100) of every request in the zone, any state
+    var j = await netRetry(function () { return call('GET', '/trips', { params: { zone: zone, from: fromIso, to: toIso, size: 100, page: page } }); }, 'رحلات المنطقة (صفحة ' + page + ')'), d = (j && j.data) || {};
     return { total: Number(d.total) || 0, trips: (d.trips || []).map(function (t) { var p = (t.metadata && t.metadata.location && t.metadata.location.pickup) || {}; return { state: String(t.state || t.status || '').toUpperCase(), createdAt: t.createdAt, lat: Number(p.latitude), lng: Number(p.longitude) }; }) };
   };
   Api.zoneCount = async function (zone, fromIso, toIso, state) { // only the total (size 1): requests in the zone, optionally one state
     var pr = { zone: zone, from: fromIso, to: toIso, size: 1, page: 1 }; if (state) pr.state = state;
-    var j = await call('GET', '/trips', { params: pr }), d = (j && j.data) || {}; return Number(d.total) || 0;
+    var j = await netRetry(function () { return call('GET', '/trips', { params: pr }); }, 'عدد رحلات المنطقة'), d = (j && j.data) || {}; return Number(d.total) || 0;
   };
   Api.driverTrips = async function (ext, fromIso, toIso) {
     var j = await call('GET', '/trips', { params: { driver_id: ext, state: 'COMPLETED', size: 100, page: 1, from: fromIso, to: toIso } }), d = (j && j.data) || {};
@@ -830,8 +840,8 @@
   (function () { var cfg = LS.get(SYNC_CFG, null); if (cfg && cfg.url) $('syncUrl').value = cfg.url; renderSyncStatus(LS.get(SYNC_ST, null)); })();
 
   function bindLimits() {
-    $('capDay').value = settings.maxPerDay; $('dupMin').value = settings.dupMin;
-    [['capDay', 'maxPerDay'], ['dupMin', 'dupMin']].forEach(function (p) {
+    $('dupMin').value = settings.dupMin;
+    [['dupMin', 'dupMin']].forEach(function (p) {
       $(p[0]).addEventListener('change', function () { var v = parseInt(this.value, 10); if (!(v >= 0)) { this.value = settings[p[1]]; return; } settings[p[1]] = v; saveSettings(); toast('تم الحفظ'); });
     });
   }

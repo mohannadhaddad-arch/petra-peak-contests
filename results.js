@@ -674,9 +674,9 @@
   }
   async function pullZone(zone, from, to, wait, tag, onProgress) {
     var out = [], page = 1, total = Infinity, fi = new Date(from).toISOString(), ti = new Date(to).toISOString();
-    while (out.length < total && page <= 60) {
+    while (out.length < total && page <= 150) {
       await wait(); var r = await env.api.zoneTrips(zone, fi, ti, page); total = r.total; if (!r.trips.length) break;
-      out = out.concat(r.trips); onProgress(tag + ': ' + out.length + ' / ' + total + etaText(Math.ceil((total - out.length) / 200), RATE.imp));
+      out = out.concat(r.trips); onProgress(tag + ': ' + out.length + ' / ' + total + etaText(Math.ceil((total - out.length) / 100), RATE.imp));
       page++;
     }
     return { trips: out, partial: out.length < total };

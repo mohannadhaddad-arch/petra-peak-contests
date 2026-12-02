@@ -1,5 +1,5 @@
 // Shared analysis helpers (extension + phone): zone summary and advice, impact tracking of sent contests,
-// duplicate/daily-cap guard, short history of cells and recurring morning peaks. No network, no storage here.
+// duplicate guard, short history of cells and recurring morning peaks. No network, no storage here.
 (function (g) {
   'use strict';
   var MARKS = [15, 30, 60], MARK_WINDOW = 25 * 60000, HIST_MIN = 180, HIST_GAP = 150000;
@@ -94,17 +94,15 @@
     return { last: last ? { amount: last.amount, unit: last.unit, same: last.area === area } : null, best: best };
   }
 
-  // ---- duplicate / daily cap ----
+  // ---- duplicate guard (no daily cap) ----
   function guard(state, c, st, now) {
-    var msgs = [], dup = st && st.dupMin != null ? num(st.dupMin) : 60, cap = st && st.maxPerDay != null ? num(st.maxPerDay) : 10, today = localDay(now), n = 0, near = null;
+    var msgs = [], dup = st && st.dupMin != null ? num(st.dupMin) : 60, near = null;
     (state.contests || []).forEach(function (x) {
       if (x.id === c.id || !x.sent || !x.sent.ts) return;
-      if (localDay(x.sent.ts) === today) n++;
       var age = (now - x.sent.ts) / 60000;
       if (dup > 0 && age < dup && ((x.area && x.area === c.area) || (x.lat != null && c.lat != null && km({ lat: +x.lat, lng: +x.lng }, { lat: +c.lat, lng: +c.lng }) <= 1.5))) { if (!near || age < near.age) near = { age: age, area: x.area }; }
     });
     if (near) msgs.push('أُرسلت مسابقة قريبة (' + near.area + ') قبل ' + Math.max(1, Math.round(near.age)) + ' دقيقة.');
-    if (cap > 0 && n >= cap) msgs.push('وصلت الحد اليومي: ' + n + ' مسابقة أُرسلت اليوم (الحد ' + cap + ').');
     return msgs;
   }
 
