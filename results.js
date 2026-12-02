@@ -52,9 +52,9 @@
   }
 
   // ---------- network steps ----------
-  async function pool(items, n, fn) {
+  async function pool(items, n, fn, pauseMs) {
     var i = 0, out = new Array(items.length);
-    async function worker() { while (i < items.length) { var k = i++; out[k] = await fn(items[k], k); } }
+    async function worker() { while (i < items.length) { var k = i++; out[k] = await fn(items[k], k); if (pauseMs) await new Promise(function (r) { setTimeout(r, pauseMs); }); } }
     var ws = []; for (var w = 0; w < Math.min(n, items.length); w++) ws.push(worker());
     await Promise.all(ws); return out;
   }
@@ -64,13 +64,13 @@
     onProgress('جارٍ جلب أعضاء القروب…');
     var users = await api.groupUsers(gid), list = [], failed = 0, done = 0;
     var fromIso = new Date(win.from).toISOString(), toIso = new Date(win.to).toISOString();
-    await pool(users, 8, async function (u) {
+    await pool(users, 3, async function (u) {
       try {
         var trips = await api.driverTrips(u.ext, fromIso, toIso), q = qualify(c, trips, win.from, win.to);
         if (q.length) list.push({ u: q[0].driverId || u.id, p: u.phone, t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; failed++; }
       done++; if (done % 10 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length);
-    });
+    }, 150); // about 3 workers x ~5 requests/s at most, so a big group does not load the dashboard
     list.sort(function (a, b) { return b.t.length - a.t.length; });
     var res = summarize(users.length, list, win, mode); res.failed = failed;
     if (c.res && c.res.amt) res.amt = c.res.amt; // keep the amount already typed
