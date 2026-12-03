@@ -143,6 +143,18 @@
       <div id="syncStatus" class="hint"></div>
     </div>
     <div class="card">
+      <h2>الداشبورد المشترك</h2>
+      <p class="hint">كل مسابقة ترسلها (مع نتائجها وتعويضها وأثرها) تظهر تلقائياً في داشبورد واحد لك ولزملائك. تُرسل الأرقام فقط، دون أسماء كباتن أو أرقام هواتف.</p>
+      <label for="teamUrl">رابط الداشبورد (Web app URL)</label>
+      <input id="teamUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
+      <label for="teamKey">كلمة سر الداشبورد</label>
+      <input id="teamKey" type="password" dir="ltr" autocomplete="off">
+      <button class="btn primary block" id="teamSave">حفظ وتجربة</button>
+      <button class="btn block" id="teamNow">إرسال الكل الآن</button>
+      <button class="btn block" id="teamOpen">فتح الداشبورد</button>
+      <div id="teamStatus" class="hint"></div>
+    </div>
+    <div class="card">
       <h2>حدود الأمان</h2>
       <p class="hint">تظهر تحذيراً في نافذة التأكيد ولا يمكن الإرسال بعدها إلا بتأكيد إضافي.</p>
       <div class="row2">
@@ -232,6 +244,7 @@
 <div class="toast" id="toast"></div>
 <script src="lib/leaflet.js"></script>
 <script src="sync-core.js"></script>
+<script src="team-sync.js"></script>
 <script src="insights.js"></script>
 <script src="schools.js"></script>
 <script src="results.js"></script>
