@@ -51,7 +51,25 @@
     return out;
   }
 
-  function payloadOf(st) { return { nextGroup: st.nextGroup || 1, places: st.places || [], contests: st.contests || [], tomb: st.tomb || {} }; }
+  // What goes to the shared store (Apps Script Properties: ~500 KB in total). The long "did not finish" lists (res.nt, thousands of captains)
+  // stay on the device; if it is still too big the per-captain trip lists of the oldest contests are left out as well.
+  var SYNC_MAX = 300000;
+  function slimContest(c, dropList) {
+    if (!c || !c.res || (!c.res.nt && !(dropList && c.res.list))) return c;
+    var r = {}; Object.keys(c.res).forEach(function (k) { if (k === 'nt' || (dropList && k === 'list')) return; r[k] = c.res[k]; });
+    var o = {}; Object.keys(c).forEach(function (k) { o[k] = c[k]; }); o.res = r; return o;
+  }
+  function slimContests(list) {
+    var cs = list.map(function (c) { return slimContest(c, false); }), lens = cs.map(function (c) { return JSON.stringify(c).length; }), total = 0;
+    lens.forEach(function (n) { total += n; });
+    if (total <= SYNC_MAX) return cs;
+    var order = cs.map(function (c, i) { return i; }).sort(function (x, y) { return String(cs[x].created || '').localeCompare(String(cs[y].created || '')); });
+    for (var k = 0; k < order.length && total > SYNC_MAX; k++) {
+      var i = order[k], n = slimContest(list[i], true), len = JSON.stringify(n).length; total += len - lens[i]; lens[i] = len; cs[i] = n;
+    }
+    return cs;
+  }
+  function payloadOf(st) { return { nextGroup: st.nextGroup || 1, places: st.places || [], contests: slimContests(st.contests || []), tomb: st.tomb || {} }; }
   function sigData(p) {
     var places = (p.places || []).slice().sort(function (x, y) { return x.name < y.name ? -1 : 1; });
     var contests = (p.contests || []).slice().sort(function (x, y) { return x.id < y.id ? -1 : 1; });
