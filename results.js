@@ -56,10 +56,25 @@
 
   var TX_TYPE = 'Driver Bonus';
   // requests per minute sent to the dashboard (scan = trips lookups, comp = create/check, appr = approve/list)
-  var RATE = { scan: 150, comp: 20, appr: 20, lic: 60, imp: 20, cnt: 40 };
+  // chk = read-only lookups (existing compensations / pending list). comp & appr are the real writes, kept slower on purpose.
+  var RATE = { scan: 600, chk: 300, comp: 90, appr: 90, lic: 120, imp: 180, cnt: 300 };
+  var WORKERS = { scan: 6, chk: 4, comp: 3, appr: 3, lic: 3, imp: 3, cnt: 4 }; // requests in flight at the same time
+  var coolUntil = 0; // set when the dashboard answers "too many requests": every gate waits until then
   function gate(perMin) { // one request at most every 60000/perMin ms, shared by every caller of the same gate
     var gap = 60000 / perMin, next = 0;
-    return async function () { var now = Date.now(), at = Math.max(now, next); next = at + gap; if (at > now) await new Promise(function (r) { setTimeout(r, at - now); }); };
+    return async function () { var now = Date.now(), at = Math.max(now, next, coolUntil); next = at + gap; if (at > now) await new Promise(function (r) { setTimeout(r, at - now); }); };
+  }
+  // retries a request that hit the dashboard's rate limit (429) or a gateway hiccup, backing off and slowing every gate.
+  // writes are retried ONLY on 429 (the request was refused, so nothing was created); reads also on 5xx / dropped connection.
+  async function withBackoff(fn, writes) {
+    for (var i = 0; ; i++) {
+      try { return await fn(); } catch (e) {
+        var st = e && e.status, ok = st === 429 || (!writes && (st === 502 || st === 503 || st === 504 || e instanceof TypeError));
+        if (!ok || i >= 4) throw e;
+        var d = 1500 * Math.pow(2, i); coolUntil = Math.max(coolUntil, Date.now() + d);
+        await new Promise(function (r) { setTimeout(r, d); });
+      }
+    }
   }
   function etaText(n, perMin) { return n > 0 ? ' · المتبقي ~' + Math.max(1, Math.ceil(n / perMin)) + ' د' : ''; }
   var stopReq = false;
@@ -92,12 +107,12 @@
     onProgress('جارٍ جلب أعضاء القروب…');
     var users = await api.groupUsers(gid), list = [], nt = [], failed = 0, done = 0, wait = gate(RATE.scan);
     var fromIso = new Date(win.from).toISOString(), toIso = new Date(win.to).toISOString();
-    await pool(users, 2, async function (u) {
+    await pool(users, WORKERS.scan, async function (u) {
       try {
-        await wait(); var trips = await api.driverTrips(u.ext, fromIso, toIso), q = qualify(c, trips, win.from, win.to);
+        await wait(); var trips = await withBackoff(function () { return api.driverTrips(u.ext, fromIso, toIso); }), q = qualify(c, trips, win.from, win.to);
         if (!q.length) nt.push([u.phone || '', u.ext || '', u.name || '', u.id || '', '']); else list.push({ u: q[0].driverId || u.id, p: u.phone, e: u.ext || '', t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; failed++; }
-      done++; if (done % 10 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length + etaText(users.length - done, RATE.scan));
+      done++; if (done % 20 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length + etaText(users.length - done, RATE.scan));
     });
     list.sort(function (a, b) { return b.t.length - a.t.length; });
     var res = summarize(users.length, list, win, mode); res.failed = failed; res.noTrips = nt.length; if (nt.length <= 3000) res.nt = nt;
@@ -122,36 +137,37 @@
   }
   async function findExisting(items, onProgress, wait) {
     var found = {}, done = 0; foundInfo = {};
-    await pool(items, 1, async function (it) {
+    await pool(items, WORKERS.chk, async function (it) {
       if (stopReq) return;
       try {
         if (wait) await wait();
-        var cs = await env.api.compensationsForTrip(it.n);
+        var cs = await withBackoff(function () { return env.api.compensationsForTrip(it.n); });
         var hit = cs.filter(function (x) { return x.type === 'DRIVER' && x.external_id === it.u; })[0];
         if (hit) { found[it.n] = true; foundInfo[it.n] = hit; }
       } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; found[it.n] = 'unknown'; }
-      done++; onProgress('فحص التعويضات السابقة: ' + done + ' / ' + items.length + etaText(items.length - done, RATE.comp));
+      done++; onProgress('فحص التعويضات السابقة: ' + done + ' / ' + items.length + etaText(items.length - done, RATE.chk));
     });
     return found;
   }
   // the only place that creates real compensations (one per trip, spaced by the rate gate, can be stopped and resumed)
   async function createAll(c, p, onProgress, wait) {
-    var ok = 0, fail = 0, streak = 0, errs = [];
+    var ok = 0, fail = 0, streak = 0, errs = [], n = 0, halt = false, saveQ = Promise.resolve();
     c.comp = c.comp || { done: {}, total: 0 };
-    for (var i = 0; i < p.items.length; i++) {
-      if (stopReq) break;
-      var it = p.items[i];
+    await pool(p.items, WORKERS.comp, async function (it) {
+      if (stopReq || halt) return;
       try {
         if (wait) await wait();
-        var r = await env.api.createCompensation(buildPayload(c, it, p.amount), { confirmed: true });
+        if (stopReq || halt) return;
+        var r = await withBackoff(function () { return env.api.createCompensation(buildPayload(c, it, p.amount), { confirmed: true }); }, true);
         c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate), amount: p.amount }; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
-        ok++; streak = 0; await env.save(c);
+        ok++; streak = 0; saveQ = saveQ.then(function () { return env.save(c); }).catch(function () {});
       } catch (e) {
         fail++; streak++; errs.push(String((e && e.message) || e).slice(0, 120));
-        if (streak >= 3 || (e && e.code === 'NO_TOKEN')) break;
+        if (streak >= 3 || (e && e.code === 'NO_TOKEN')) halt = true;
       }
-      onProgress(ok, fail, i + 1, p.items.length);
-    }
+      n++; onProgress(ok, fail, n, p.items.length);
+    });
+    await saveQ;
     return { ok: ok, fail: fail, errs: errs, stopped: stopReq };
   }
   // pending dashboard compensations that THIS tool created for the chosen contests (matched by id; never anyone else's)
@@ -165,7 +181,7 @@
     while (n > 0 && out.length < n && page <= 30 && seen < total && !stopReq) {
       await wait();
       var q = { state: 'PENDING', type: 'DRIVER', size: 100, page: page, sortDesc: true }; if (from) q.dateFrom = from;
-      var r = await env.api.compensationsList(q); total = r.total;
+      var r = await withBackoff(function () { return env.api.compensationsList(q); }); total = r.total;
       if (!r.items.length) break; seen += r.items.length;
       r.items.forEach(function (x) { if (want[x.id] && (!x.state || x.state === 'PENDING')) out.push(want[x.id]); });
       onProgress('البحث عن التعويضات قيد الاعتماد: ' + Math.min(seen, total) + ' / ' + total);
@@ -175,19 +191,21 @@
   }
   // approves them one by one (rate gated); a trip is marked approved only after the dashboard accepted it
   async function approveAll(items, onProgress, wait) {
-    var ok = 0, fail = 0, streak = 0, errs = [];
-    for (var i = 0; i < items.length; i++) {
-      if (stopReq) break; var it = items[i];
+    var ok = 0, fail = 0, streak = 0, errs = [], n = 0, halt = false, saveQ = Promise.resolve();
+    await pool(items, WORKERS.appr, async function (it) {
+      if (stopReq || halt) return;
       try {
         if (wait) await wait();
-        await env.api.approveCompensation(it.id, { confirmed: true });
-        it.c.comp.done[it.trip].approvedAt = Date.now(); ok++; streak = 0; await env.save(it.c);
+        if (stopReq || halt) return;
+        await withBackoff(function () { return env.api.approveCompensation(it.id, { confirmed: true }); }, true);
+        it.c.comp.done[it.trip].approvedAt = Date.now(); ok++; streak = 0; saveQ = saveQ.then(function () { return env.save(it.c); }).catch(function () {});
       } catch (e) {
         fail++; streak++; errs.push(String((e && e.message) || e).slice(0, 120));
-        if (streak >= 3 || (e && e.code === 'NO_TOKEN')) break;
+        if (streak >= 3 || (e && e.code === 'NO_TOKEN')) halt = true;
       }
-      onProgress(ok, fail, i + 1, items.length);
-    }
+      n++; onProgress(ok, fail, n, items.length);
+    });
+    await saveQ;
     return { ok: ok, fail: fail, errs: errs, stopped: stopReq };
   }
   // compute (if needed) and store the amount typed for each contest, before exporting
@@ -217,7 +235,7 @@
       '<label for="resAmt">مبلغ التعويض لكل رحلة (دينار)</label><input id="resAmt" type="number" step="0.01" min="0" inputmode="decimal" placeholder="اكتب المبلغ" disabled>' +
       '<div id="resTotal" class="hint"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:center;font-weight:700;margin:6px 0"><input id="resOne" type="checkbox" style="width:auto"> تجربة: عوّض رحلة واحدة فقط</label>' +
-      '<div class="hint">التعويض والاعتماد يُنفَّذان رحلة برحلة وببطء متعمّد (حد أقصى ' + RATE.comp + ' طلباً في الدقيقة) حتى لا يتأثر النظام، ويمكن إيقافهما واستكمالهما لاحقاً. أو نزّل التقرير وسلّمه للقسم المسؤول.</div>' +
+      '<div class="hint">التعويض والاعتماد يُنفَّذان رحلة برحلة وبسرعة محسوبة (حد أقصى ' + RATE.comp + ' طلباً في الدقيقة) حتى لا يتأثر النظام، ويمكن إيقافهما واستكمالهما لاحقاً. أو نزّل التقرير وسلّمه للقسم المسؤول.</div>' +
       '</div><div class="dfoot"><button class="btn cta" id="resComp" type="button" disabled>تعويض الكباتن المنجزين…</button><button class="btn cta" id="resAppBtn" type="button" disabled>اعتماد التعويضات…</button><button class="btn cta" id="resXlsx" type="button" disabled>تنزيل التقرير Excel</button><button class="btn" id="resPrint" type="button" disabled>طباعة التقرير</button><button class="btn" id="resClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resMiss" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead" id="rmTitle">الذين لم ينجزوا</div><div class="dbody">' +
       '<input id="rmSearch" type="search" placeholder="بحث بالهاتف أو الـ ID أو الاسم" style="width:100%"><div id="rmCount" class="hint" style="margin:6px 0"></div><div id="rmList" class="resBox" style="max-height:380px"></div><div id="rmMsg" class="dmsg"></div></div>' +
@@ -299,7 +317,7 @@
     if (running) return; var amount = amtOf(cur); if (!(amount > 0)) return;
     running = true; stopReq = false; $('resComp').disabled = true; $('resRun').disabled = true; var prog = $('resProg'); prog.className = 'dmsg';
     try {
-      var all = todoTrips(cur), g = gate(RATE.comp), found = await findExisting(all, function (t) { prog.textContent = t; }, g);
+      var all = todoTrips(cur), g = gate(RATE.comp), found = await findExisting(all, function (t) { prog.textContent = t; }, gate(RATE.chk));
       var dup = 0, unk = 0, items = all.filter(function (it) { var f = found[it.n]; if (f === true) { dup++; return false; } if (f) { unk++; return false; } return true; });
       var whyCount = {};
       Object.keys(found).forEach(function (n) { if (found[n] === true) { cur.comp = cur.comp || { done: {}, total: 0 }; var w = skipReason(cur, n, foundInfo[n]); cur.comp.done[n] = { at: Date.now(), existing: true, why: w }; whyCount[w] = (whyCount[w] || 0) + 1; } });
@@ -336,7 +354,7 @@
   async function apprPrep(cs) {
     if (running) return; running = true; stopReq = false; var prog = $('resPick').hidden ? $('resProg') : $('pkMsg'); prog.className = 'dmsg';
     try {
-      var g = gate(RATE.appr), res = await findPending(cs, function (t) { prog.textContent = t; }, g);
+      var g = gate(RATE.appr), res = await findPending(cs, function (t) { prog.textContent = t; }, gate(RATE.chk));
       prog.textContent = '';
       if (!res.wanted) { prog.className = 'dmsg err'; prog.textContent = 'لا توجد تعويضات أنشأتها الأداة وتنتظر الاعتماد.'; return; }
       var items = res.items, other = res.wanted - items.length, sum = 0, caps = {}; items.forEach(function (it) { sum += Number(it.amount) || 0; caps[it.c.id + ':' + it.trip] = 1; });
@@ -594,15 +612,16 @@
     var c = cur, all = missRows(c), todo = all.filter(function (m) { return !m.l && m.u; }), msg = $('rmMsg');
     if (!todo.length) { msg.className = 'dmsg'; msg.textContent = all.some(function (m) { return !m.l; }) ? 'لا يمكن جلب الترخيص لهذه النتائج (قديمة): أغلق النافذة واضغط «احسب النتائج» مرة أخرى.' : 'الترخيص مجلوب لكل القائمة.'; return; }
     licRun = true; licStop = false; $('rmLic').textContent = 'إيقاف'; var wait = gate(RATE.lic), ok = 0, fail = 0, streak = 0;
-    for (var k = 0; k < todo.length && !licStop; k++) {
+    await pool(todo, WORKERS.lic, async function (m) {
+      if (licStop || streak >= 3) return;
       try {
-        await wait(); var t = await env.api.driverLicenseType(todo[k].u);
-        if (t) { c.res.nt[todo[k].i][4] = t; ok++; streak = 0; } else { fail++; streak++; }
+        await wait(); if (licStop || streak >= 3) return;
+        var t = await withBackoff(function () { return env.api.driverLicenseType(m.u); });
+        if (t) { c.res.nt[m.i][4] = t; ok++; streak = 0; } else { fail++; streak++; }
       } catch (e) { fail++; streak = 3; }
-      if (streak >= 3) break;
       msg.className = 'dmsg'; msg.textContent = 'جلب الترخيص: ' + (ok + fail) + ' / ' + todo.length + etaText(todo.length - ok - fail, RATE.lic) + ' (حد أقصى ' + RATE.lic + ' طلباً في الدقيقة)';
-      if (ok % 10 === 0) { renderMiss(); await env.save(c); }
-    }
+      if ((ok + fail) % 20 === 0) { renderMiss(); await env.save(c); }
+    });
     licRun = false; $('rmLic').textContent = 'جلب الترخيص (Licensed + النوع)'; renderMiss(); await env.save(c);
     msg.className = fail ? 'dmsg err' : 'dmsg ok'; msg.textContent = 'تم جلب ' + ok + ' ترخيص' + (fail ? ' · تعذّر ' + fail + (streak >= 3 ? ' (توقف بعد إخفاقات متتالية)' : '') : '') + (licStop ? ' · أُوقف يدوياً، اضغط مرة أخرى للاستكمال' : '');
   }
@@ -673,12 +692,17 @@
     o.costPer = ex > 0 && paid > 0 && !noAmt ? paid / ex : null; return o;
   }
   async function pullZone(zone, from, to, wait, tag, onProgress) {
-    var out = [], page = 1, total = Infinity, fi = new Date(from).toISOString(), ti = new Date(to).toISOString();
-    while (out.length < total && page <= 150) {
-      await wait(); var r = await env.api.zoneTrips(zone, fi, ti, page); total = r.total; if (!r.trips.length) break;
-      out = out.concat(r.trips); onProgress(tag + ': ' + out.length + ' / ' + total + etaText(Math.ceil((total - out.length) / 100), RATE.imp));
-      page++;
-    }
+    var fi = new Date(from).toISOString(), ti = new Date(to).toISOString(), got = 0, total = 0;
+    async function pg(page) { await wait(); return withBackoff(function () { return env.api.zoneTrips(zone, fi, ti, page); }); }
+    var first = await pg(1); total = first.total; got = first.trips.length;
+    var pages = [first.trips], nPages = Math.min(150, Math.ceil(total / 100)), rest = [];
+    for (var k = 2; k <= nPages; k++) rest.push(k);
+    onProgress(tag + ': ' + got + ' / ' + total);
+    await pool(rest, WORKERS.imp, async function (k) {
+      var r = await pg(k); pages[k - 1] = r.trips; got += r.trips.length;
+      onProgress(tag + ': ' + got + ' / ' + total + etaText(Math.ceil((total - got) / 100), RATE.imp));
+    });
+    var out = []; pages.forEach(function (a) { if (a) out = out.concat(a); });
     return { trips: out, partial: out.length < total };
   }
   async function computeImpact(c, onProgress) {
@@ -760,17 +784,19 @@
   var TW = [['6-7 ص', 6, 7], ['7-8 ص', 7, 8], ['8-9 ص', 8, 9], ['2-6 م', 14, 18]], TEAM_START = '2026-11-25', DOW = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   function ymd(y, m, d) { return y + '-' + pad(m + 1) + '-' + pad(d); }
   async function computeTrend(days, onProgress) {
-    var zone = (env.zone && env.zone()) || 'Jordan::Amman', wait = gate(RATE.cnt), now = new Date(Date.now() + 3 * 3600000), Y = now.getUTCFullYear(), M = now.getUTCMonth(), D = now.getUTCDate(), rows = [], n = 0, N = days * TW.length * 2;
+    var zone = (env.zone && env.zone()) || 'Jordan::Amman', wait = gate(RATE.cnt), now = new Date(Date.now() + 3 * 3600000), Y = now.getUTCFullYear(), M = now.getUTCMonth(), D = now.getUTCDate(), rows = [], n = 0, N = days * TW.length * 2, jobs = [];
     for (var k = days; k >= 1; k--) {
       var dt = new Date(Date.UTC(Y, M, D - k)), y = dt.getUTCFullYear(), m = dt.getUTCMonth(), d = dt.getUTCDate(), row = { date: ymd(y, m, d), dow: dt.getUTCDay(), w: [] };
       for (var i = 0; i < TW.length; i++) {
-        var fi = new Date(Date.UTC(y, m, d, TW[i][1] - 3)).toISOString(), ti = new Date(Date.UTC(y, m, d, TW[i][2] - 3) - 1000).toISOString();
-        await wait(); var tot = await env.api.zoneCount(zone, fi, ti, ''); n++;
-        await wait(); var cp = await env.api.zoneCount(zone, fi, ti, 'COMPLETED'); n++;
-        row.w.push({ t: tot, c: cp }); onProgress('اتجاه الإكمال ' + row.date + ': ' + n + ' / ' + N + etaText(N - n, RATE.cnt));
+        var fi = new Date(Date.UTC(y, m, d, TW[i][1] - 3)).toISOString(), ti = new Date(Date.UTC(y, m, d, TW[i][2] - 3) - 1000).toISOString(), cell = { t: 0, c: 0 };
+        row.w.push(cell); jobs.push({ f: fi, t: ti, cell: cell, key: 't', st: '', date: row.date }); jobs.push({ f: fi, t: ti, cell: cell, key: 'c', st: 'COMPLETED', date: row.date });
       }
       rows.push(row);
     }
+    await pool(jobs, WORKERS.cnt, async function (j) {
+      await wait(); j.cell[j.key] = await withBackoff(function () { return env.api.zoneCount(zone, j.f, j.t, j.st); }); n++;
+      onProgress('اتجاه الإكمال ' + j.date + ': ' + n + ' / ' + N + etaText(N - n, RATE.cnt));
+    });
     return { zone: zone, rows: rows, at: Date.now() };
   }
   function trendSummary(tr) { // per window: before the team started vs after
@@ -889,5 +915,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
