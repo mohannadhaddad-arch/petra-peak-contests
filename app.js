@@ -168,7 +168,7 @@
       for (var i = 0; i < 4; i++) { g = await Api.findGroup(name); if (g) return g; await new Promise(function (r) { setTimeout(r, 600); }); }
       throw new Error('تم إنشاء القروب لكن تعذّر العثور عليه: ' + name);
     },
-    estimate: async function (p) { var j = await call('GET', '/driver-location-campaigns/estimate', { params: { latitude: String(p.lat), longitude: String(p.lng), radius: String(p.radius), statuses: 'AVAILABLE,UNAVAILABLE', recencySeconds: '900' } }); var d = (j && j.data) || {}; return { total: d.total || 0, byStatus: d.byStatus || {} }; },
+    estimate: async function (p) { var j = await call('GET', '/driver-location-campaigns/estimate', { params: { latitude: String(p.lat), longitude: String(p.lng), radius: String(p.radius), statuses: (p.statuses && p.statuses.length ? p.statuses : ['AVAILABLE', 'UNAVAILABLE']).join(','), recencySeconds: '900' } }); var d = (j && j.data) || {}; return { total: d.total || 0, byStatus: d.byStatus || {} }; },
     // real send: only the confirmation dialog passes confirmed:true
     send: async function (payload, guard) { if (!guard || guard.confirmed !== true) throw new Error('الإرسال يحتاج تأكيداً'); return call('POST', '/driver-location-campaigns', { body: payload }); },
     last: async function () { var j = await call('GET', '/driver-location-campaigns/last'); return (j && j.data) || null; }
@@ -344,15 +344,19 @@
   $('prefix').addEventListener('change', function () { state.prefix = this.value.trim() || 'Group'; save(); updateHint(); });
   $('nextGroup').addEventListener('change', function () { var v = parseInt(this.value, 10); if (v > 0) { state.nextGroup = v; save(); updateHint(); } });
   function openAdv() { var d = document.querySelector('.adv'); if (d) d.open = true; }
+  function statusesOf(c) { return (c && c.statuses && c.statuses.length) ? c.statuses : ['AVAILABLE', 'UNAVAILABLE']; }
+  function pickStatuses() { var a = []; if ($('stAvail').checked) a.push('AVAILABLE'); if ($('stUnavail').checked) a.push('UNAVAILABLE'); return a; }
+  function statusText(c) { var s = statusesOf(c); return s.length > 1 ? 'Available + Unavailable' : (s[0] === 'AVAILABLE' ? 'Available فقط' : 'Unavailable فقط'); }
   function createContest(requireCoords) {
     var area = $('area').value.trim(), amount = $('amount').value.trim(), unit = $('unit').value.trim();
     var co = parseCoords($('coords').value), radius = parseFloat($('radius').value) || 2;
     if (!area) { toast('اختر موقعاً من الأزرار أو اكتب اسم المنطقة'); openAdv(); return null; }
     if (!amount) { toast('اكتب المبلغ'); return null; }
+    var sts = pickStatuses(); if (!sts.length) { toast('اختر نوع الكباتن: متاح أو غير متاح (واحداً على الأقل)'); return null; }
     if (requireCoords && !co) { toast('الموقع بلا إحداثيات: المس الخريطة الصغيرة أو اضغط «تحديد الموقع من الاسم»'); return null; }
     var num = parseInt($('nextGroup').value, 10); if (!(num > 0)) num = state.nextGroup;
     var c = { id: 'c' + Date.now(), group: (($('prefix').value.trim() || state.prefix || 'Group')) + num, area: area, amount: amount, unit: unit || 'قرش', quick: $('quick').value, name: safeName($('cname').value.trim() || defaultName()),
-      lat: co ? co.lat : null, lng: co ? co.lng : null, radius: radius, created: stamp(new Date()), drivers: '', steps: STEPS.map(function () { return false; }), sent: null };
+      lat: co ? co.lat : null, lng: co ? co.lng : null, radius: radius, statuses: sts, created: stamp(new Date()), drivers: '', steps: STEPS.map(function () { return false; }), sent: null };
     state.prefix = ($('prefix').value.trim() || state.prefix || 'Group'); c.steps[0] = !!co; state.contests.unshift(c); state.active = c.id; state.nextGroup = num + 1; save();
     $('nextGroup').value = state.nextGroup; $('area').value = ''; $('coords').value = ''; $('cname').value = ''; $('cname').dataset.touched = '';
     renderAll(); updateMini(); return c;
@@ -408,7 +412,7 @@
   function summaryHTML(c, ts) {
     var t = texts(c, ts);
     return [['المنطقة', esc(c.area)], ['الإحداثيات', '<bdi>' + esc(fmtCoords(c) || '— غير محددة —') + '</bdi>'], ['نصف القطر', '<bdi>' + esc(c.radius) + '</bdi> كم'], ['القروب', '<bdi>' + esc(c.group) + '</bdi>'],
-      ['الحالات', 'Available + Unavailable'], ['آخر ظهور', '15 دقيقة'], ['البقاء في القروب', '<bdi>' + esc(c.quick) + '</bdi>'], ['العنوان', esc(t.title)], ['النص', esc(t.body)]]
+      ['الحالات', statusText(c)], ['آخر ظهور', '15 دقيقة'], ['البقاء في القروب', '<bdi>' + esc(c.quick) + '</bdi>'], ['العنوان', esc(t.title)], ['النص', esc(t.body)]]
       .map(function (r) { return '<div><b>' + r[0] + '</b><span>' + r[1] + '</span></div>'; }).join('');
   }
   function validate(c) {
@@ -487,7 +491,7 @@
       var before = null;
       try { var hxb = await getHexes(true); before = PKI.aggregate(hxb, { lat: +c.lat, lng: +c.lng }, +c.radius || 2); before.ts = Date.now(); } catch (e2) { before = null; }
       var q = QUICK[c.quick], sentAt = Date.now(), t = texts(c, sentAt);
-      var payload = { point: { lat: +c.lat, lng: +c.lng }, address: c.area, radius: Number(c.radius), groupId: g.id, groupName: g.name, statuses: ['AVAILABLE', 'UNAVAILABLE'], recencySeconds: 900, maxDrivers: 5000,
+      var payload = { point: { lat: +c.lat, lng: +c.lng }, address: c.area, radius: Number(c.radius), groupId: g.id, groupName: g.name, statuses: statusesOf(c), recencySeconds: 900, maxDrivers: 5000,
         notification: { title: t.title, description: t.body, titleArabic: t.title, descriptionArabic: t.body } };
       if (q) payload.expiryMinutes = q;
       await Api.send(payload, { confirmed: true });
