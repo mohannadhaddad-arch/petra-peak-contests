@@ -951,21 +951,27 @@
     var t = autoTried[c.id]; if (t && (t.n >= 3 || now - t.at < 30 * 60000)) return false;
     return true;
   }
+  function userBusy() { // a contest is being sent / confirmed right now
+    try { var m = typeof document !== 'undefined' && document.getElementById('modal'); return !!((env && env.busy && env.busy()) || (m && !m.hidden)); } catch (e) { return false; }
+  }
   async function autoTick() {
-    if (autoBusy || running || !env) return;
+    if (autoBusy || running || !env || userBusy()) return;
     var st = env.getState(), now = Date.now(); if (!st || !st.contests) return;
     var due = st.contests.filter(function (x) { return autoDue(x, now); }).sort(function (a, b) { return a.sent.ts - b.sent.ts; }), c = due[0];
     if (!c) return;
     autoBusy = true; var t = autoTried[c.id] = autoTried[c.id] || { n: 0, at: 0 }; t.at = now;
+    var r0 = Object.assign({}, RATE), w0 = Object.assign({}, WORKERS);   // gentle in the background: sending a contest always comes first
+    RATE.scan = 120; RATE.imp = 40; WORKERS.scan = 2; WORKERS.imp = 1;
     try {
       var noop = function () {};
       if (!c.res) { c.res = await computeResults(c, 'duration', noop); await env.save(c); }
+      if (userBusy()) { autoBusy = false; t.at = 0; return; }
       c.res.imp = await computeImpact(c, noop); await env.save(c);
       if (env.toast) env.toast('قِيس أثر ' + (c.group || '') + ' تلقائياً');
     } catch (e) { if (e && e.code === 'NO_TOKEN') delete autoTried[c.id]; else t.n++; }
-    finally { autoBusy = false; }
+    finally { autoBusy = false; Object.assign(RATE, r0); Object.assign(WORKERS, w0); }
   }
-  function autoStart() { if (autoTimer || typeof document === 'undefined') return; autoTimer = setInterval(autoTick, 120000); setTimeout(autoTick, 15000); }
+  function autoStart() { if (autoTimer || typeof document === 'undefined') return; autoTimer = setInterval(autoTick, 120000); setTimeout(autoTick, 120000); }
   function init(e) { env = e; autoStart(); }
 
   g.PKR = { autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
