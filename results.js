@@ -86,6 +86,11 @@
     ((c.res && c.res.list) || []).forEach(function (x) { x.t.forEach(function (n) { if (!done[n]) out.push({ u: x.u, p: x.p, n: n }); }); });
     return out;
   }
+  function existingMarked(c) { // [{u,p,n}] trips this tool skipped because the dashboard already had a compensation for them
+    var out = [], done = doneMap(c);
+    ((c.res && c.res.list) || []).forEach(function (x) { x.t.forEach(function (n) { var d = done[n]; if (d && d.existing && !d.id) out.push({ u: x.u, p: x.p, n: n }); }); });
+    return out;
+  }
   function buildPayload(c, item, amount) {
     return { type: 'DRIVER', action: 'ADD', externalId: item.u, transactionType: TX_TYPE, amount: Number(amount), tripId: String(item.n), note: 'Peak contest ' + (c.group || '') };
   }
@@ -123,17 +128,18 @@
   // skip trips that already have a DRIVER compensation for that captain on the dashboard
   var foundInfo = {};
   // why a trip was skipped: another contest of this log, the same contest, or something else on the dashboard
-  function skipReason(c, n, x) {
-    var st = env.getState ? env.getState() : { contests: [] }, other = null;
+  function skipReason(c, n, x) { return skipInfo(c, n, x).why; }
+  function skipInfo(c, n, x) {
+    var st = env.getState ? env.getState() : { contests: [] }, other = null, same = false;
     (st.contests || []).forEach(function (k) { if (!other && k.id !== c.id && k.comp && k.comp.done && k.comp.done[n] && !k.comp.done[n].existing) other = k; });
     var note = String((x && x.note) || '').trim(), m = /^Peak contest\s*(.*)$/i.exec(note), why;
     if (other) why = 'مسابقة «' + (other.group || '') + '» (من سجلك)';
-    else if (m && m[1] === (c.group || '')) why = 'هذه المسابقة نفسها (أُنشئ تعويضها سابقاً)';
+    else if (m && m[1] === (c.group || '')) { why = 'هذه المسابقة نفسها (أُنشئ تعويضها سابقاً)'; same = true; }
     else if (m) why = 'مسابقة «' + m[1] + '» (غالباً من زميل)';
     else if (note) why = 'من لوحة الإدارة: ' + note;
     else why = 'تعويض سابق في لوحة الإدارة (بدون وصف)';
     var extra = []; if (x && x.state) extra.push(x.state); if (x && x.amount != null && x.amount !== '') extra.push(x.amount);
-    return why + (extra.length ? ' · ' + extra.join(' · ') : '');
+    return { why: why + (extra.length ? ' · ' + extra.join(' · ') : ''), same: same };
   }
   async function findExisting(items, onProgress, wait) {
     var found = {}, done = 0; foundInfo = {};
@@ -151,7 +157,7 @@
   }
   // the only place that creates real compensations (one per trip, spaced by the rate gate, can be stopped and resumed)
   async function createAll(c, p, onProgress, wait) {
-    var ok = 0, fail = 0, streak = 0, errs = [], n = 0, halt = false, saveQ = Promise.resolve();
+    var ok = 0, fail = 0, streak = 0, errs = [], n = 0, halt = false, saveQ = Promise.resolve(), dups = 0;
     c.comp = c.comp || { done: {}, total: 0 };
     await pool(p.items, WORKERS.comp, async function (it) {
       if (stopReq || halt) return;
@@ -159,7 +165,7 @@
         if (wait) await wait();
         if (stopReq || halt) return;
         var r = await withBackoff(function () { return env.api.createCompensation(buildPayload(c, it, p.amount), { confirmed: true }); }, true);
-        c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate), amount: p.amount }; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
+        c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate), amount: p.amount }; if (it.again) c.comp.done[it.n].again = true; if (r && r.is_duplicate) dups++; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
         ok++; streak = 0; saveQ = saveQ.then(function () { return env.save(c); }).catch(function () {});
       } catch (e) {
         fail++; streak++; errs.push(String((e && e.message) || e).slice(0, 120));
@@ -168,7 +174,7 @@
       n++; onProgress(ok, fail, n, p.items.length);
     });
     await saveQ;
-    return { ok: ok, fail: fail, errs: errs, stopped: stopReq };
+    return { ok: ok, fail: fail, errs: errs, stopped: stopReq, dups: dups };
   }
   // pending dashboard compensations that THIS tool created for the chosen contests (matched by id; never anyone else's)
   async function findPending(cs, onProgress, wait) {
@@ -243,7 +249,7 @@
       '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option><option value="miss">الذين لم ينجزوا (رقم الهاتف + ID الكابتن)</option><option value="imp">أثر المسابقات على نسبة الإكمال (الحكم العام)</option><option value="trend">اتجاه نسبة الإكمال لعمّان يوماً بيوم (يعكس عمل الفريق كله)</option></select>' +
       '<div class="hint" style="margin:6px 0">اختر مسابقة واحدة أو أكثر أو الكل. في تقرير التعويضات اكتب المبلغ لكل رحلة. المسابقات التي لم تُحسب نتائجها تُحسب تلقائياً.</div><div id="pkList" class="resBox" style="max-height:320px"></div><div id="pkMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="pkXlsx" type="button">تنزيل Excel</button><button class="btn cta" id="pkAppr" type="button">اعتماد التعويضات…</button><button class="btn" id="pkPrint" type="button">طباعة</button><button class="btn" id="pkAll" type="button">تحديد الكل</button><button class="btn" id="pkClose" type="button">إغلاق</button></div></div></div>' +
-      '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
+      '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><label id="resAgainBox" class="chk" hidden style="display:flex;gap:6px;align-items:flex-start;font-weight:700;margin:0 0 8px;padding:8px;border:2px solid #C70010;border-radius:8px;background:#FFF3F3"><input id="resAgain" type="checkbox" style="width:auto;margin-top:3px"><span id="resAgainTxt"></span></label><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="resYes" type="button">نعم، أنا متأكد، أنشئ التعويض</button><button class="btn" id="resNo" type="button">إلغاء</button></div></div></div>' +
       '<div id="resAppr" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد اعتماد التعويضات</div><div class="dbody"><div id="resASum" class="summary"></div><div id="resAWarn" class="resWarn"></div><div id="resAMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="resAYes" type="button">نعم، أنا متأكد، اعتمد</button><button class="btn" id="resANo" type="button">إلغاء</button></div></div></div>';
@@ -273,6 +279,7 @@
     $('pkAppr').addEventListener('click', onPkAppr);
     $('pkType').addEventListener('change', pkTypeChange);
     $('resOne').addEventListener('change', renderTotal);
+    $('resAgain').addEventListener('change', function () { if (plan && !running) applyPlan(); });
     $('resComp').addEventListener('click', onComp);
     $('resYes').addEventListener('click', onYes);
     $('resNo').addEventListener('click', function () { if (running) { stopReq = true; $('resNo').textContent = 'سيتوقف بعد الطلب الحالي…'; } else $('resConfirm').hidden = true; });
@@ -302,9 +309,9 @@
     renderTotal();
   }
   function renderTotal() {
-    var c = cur, n = (c.res && c.res.trips) || 0, left = c.res ? todoTrips(c).length : 0, a = amtOf(c), k = $('resOne').checked ? Math.min(1, left) : left;
-    $('resTotal').textContent = !c.res ? '' : !n ? 'لا توجد رحلات مؤهلة للتعويض.' : !left ? 'كل الرحلات المؤهلة عُوّضت.' : a ? 'سيُنشأ ' + k + ' تعويض × ' + money(a) + ' = ' + money(a * k) + ' دينار' + ' (المتبقي ' + left + ' رحلة)' : 'اكتب المبلغ لعرض الإجمالي المطلوب تعويضه (' + left + ' رحلة).';
-    $('resComp').disabled = running || !c.res || !(a > 0) || !left;
+    var c = cur, n = (c.res && c.res.trips) || 0, left = c.res ? todoTrips(c).length : 0, a = amtOf(c), k = $('resOne').checked ? Math.min(1, left) : left, more = c.res ? existingMarked(c).length : 0;
+    $('resTotal').textContent = !c.res ? '' : !n ? 'لا توجد رحلات مؤهلة للتعويض.' : !left ? (more ? 'كل الرحلات المؤهلة عُوّضت عدا ' + more + ' رحلة تم تخطيها لوجود تعويض سابق (اضغط «تعويض» لعرضها وتعويضها إن أردت).' : 'كل الرحلات المؤهلة عُوّضت.') : a ? 'سيُنشأ ' + k + ' تعويض × ' + money(a) + ' = ' + money(a * k) + ' دينار' + ' (المتبقي ' + left + ' رحلة)' : 'اكتب المبلغ لعرض الإجمالي المطلوب تعويضه (' + left + ' رحلة).';
+    $('resComp').disabled = running || !c.res || !(a > 0) || !(left || more);
   }
   function onAmt() {
     if (!cur || !cur.res) return; var a = parseFloat($('resAmt').value);
@@ -317,18 +324,40 @@
     if (running) return; var amount = amtOf(cur); if (!(amount > 0)) return;
     running = true; stopReq = false; $('resComp').disabled = true; $('resRun').disabled = true; var prog = $('resProg'); prog.className = 'dmsg';
     try {
-      var all = todoTrips(cur), g = gate(RATE.comp), found = await findExisting(all, function (t) { prog.textContent = t; }, gate(RATE.chk));
-      var dup = 0, unk = 0, items = all.filter(function (it) { var f = found[it.n]; if (f === true) { dup++; return false; } if (f) { unk++; return false; } return true; });
-      var whyCount = {};
-      Object.keys(found).forEach(function (n) { if (found[n] === true) { cur.comp = cur.comp || { done: {}, total: 0 }; var w = skipReason(cur, n, foundInfo[n]); cur.comp.done[n] = { at: Date.now(), existing: true, why: w }; whyCount[w] = (whyCount[w] || 0) + 1; } });
-      if ($('resOne').checked) items = items.slice(0, 1);
+      var all = todoTrips(cur).concat(existingMarked(cur)), g = gate(RATE.comp), found = await findExisting(all, function (t) { prog.textContent = t; }, gate(RATE.chk));
+      var dup = 0, unk = 0, base = [], dupItems = [], sameCount = 0, whyCount = {};
+      all.forEach(function (it) {
+        var f = found[it.n], d = doneMap(cur)[it.n];
+        if (f === true) {
+          dup++; cur.comp = cur.comp || { done: {}, total: 0 }; var inf = skipInfo(cur, it.n, foundInfo[it.n]);
+          cur.comp.done[it.n] = { at: Date.now(), existing: true, why: inf.why, same: inf.same }; whyCount[inf.why] = (whyCount[inf.why] || 0) + 1;
+          if (inf.same) sameCount++; else dupItems.push(it);
+        } else if (f) { unk++; } else { if (d && d.existing && !d.id) delete cur.comp.done[it.n]; base.push(it); } // its old compensation is gone: it is a normal trip again
+      });
       prog.textContent = '';
-      plan = { amount: amount, items: items, dup: dup, gate: g };
+      plan = { amount: amount, base: base, dupItems: dupItems, sameCount: sameCount, dup: dup, unk: unk, whyCount: whyCount, gate: g, items: [] };
+      $('resAgain').checked = false; applyPlan();
+      await env.save(cur); renderStats();
+    } catch (e) { prog.className = 'dmsg err'; prog.textContent = 'تعذّر التجهيز: ' + ((e && e.code === 'NO_TOKEN') ? 'سجّل الدخول للوحة الإدارة أولاً.' : (e && e.message) || e); }
+    finally { running = false; $('resRun').disabled = false; renderTotal(); }
+  }
+  // builds the confirmation from the plan; the red option adds the trips that already have a compensation (never this contest's own)
+  function applyPlan() {
+    var p = plan, amount = p.amount, again = $('resAgain').checked && p.dupItems.length;
+    var items = p.base.concat(again ? p.dupItems.map(function (it) { return { u: it.u, p: it.p, n: it.n, again: true }; }) : []);
+    if ($('resOne').checked) items = items.slice(0, 1);
+    p.items = items;
+    var dup = p.dup, unk = p.unk, whyCount = p.whyCount;
+    {
+      $('resAgainBox').hidden = !p.dupItems.length;
+      if (p.dupItems.length) $('resAgainTxt').textContent = 'عوّض أيضاً الرحلات المتخطاة (' + p.dupItems.length + ' رحلة · ' + money(r3(amount * p.dupItems.length)) + ' دينار) رغم وجود تعويض سابق لها — يعني دفعة ثانية لنفس الرحلة، ويُستثنى منها ما عُوّض من هذه المسابقة نفسها.';
       var drivers = {}; items.forEach(function (it) { drivers[it.u] = 1; });
       $('resCSum').innerHTML = [['النوع', 'Driver · Add'], ['نوع المعاملة', TX_TYPE], ['عدد التعويضات', items.length + ' (رحلة واحدة لكل تعويض)'], ['عدد الكباتن', Object.keys(drivers).length], ['المبلغ لكل رحلة', money(amount) + ' دينار'], ['الإجمالي', '<b>' + money(amount * items.length) + ' دينار</b>'], ['السرعة', stepsMsg(items.length, RATE.comp)]]
         .map(function (r) { return '<div><b>' + r[0] + '</b><span>' + r[1] + '</span></div>'; }).join('');
       var warn = [];
-      if (dup) warn.push('تم تخطي ' + dup + ' رحلة لوجود تعويض سابق لها في لوحة الإدارة:\n' + Object.keys(whyCount).map(function (w) { return '• ' + whyCount[w] + ' — ' + w; }).join('\n') + '\n(التفاصيل لكل رحلة في عمود «سبب التخطي» بتقرير Excel.)');
+      if (again) warn.push('تنبيه: ستُنشأ ' + p.dupItems.length + ' دفعة ثانية لرحلات عُوّضت سابقاً. تأكد أن هذا مقصود (مثلاً رحلة محسوبة في مسابقتين، ولكل منهما مكافأتها).');
+      if (p.sameCount) warn.push(p.sameCount + ' رحلة عُوّضت من هذه المسابقة نفسها: لا تُعوَّض مرة أخرى أبداً.');
+      if (dup && !again) warn.push('تم تخطي ' + dup + ' رحلة لوجود تعويض سابق لها في لوحة الإدارة:\n' + Object.keys(whyCount).map(function (w) { return '• ' + whyCount[w] + ' — ' + w; }).join('\n') + '\n(التفاصيل لكل رحلة في عمود «سبب التخطي» بتقرير Excel.)');
       if (unk) warn.push('تعذّر التحقق من ' + unk + ' رحلة فتم تخطيها (أعد المحاولة لاحقاً).');
       if (amount >= 5) warn.push('تنبيه: المبلغ لكل رحلة ' + money(amount) + ' دينار، تأكد أنه صحيح.');
       if (amount * items.length >= 200) warn.push('تنبيه: الإجمالي كبير (' + money(amount * items.length) + ' دينار).');
@@ -336,9 +365,7 @@
       $('resCWarn').textContent = warn.join('\n'); $('resCMsg').textContent = ''; $('resCMsg').className = 'dmsg';
       $('resYes').disabled = !items.length; $('resYes').textContent = items.length ? 'نعم، أنا متأكد، أنشئ التعويض' : 'لا توجد رحلات للتعويض'; $('resNo').disabled = false; $('resNo').textContent = 'إلغاء';
       $('resConfirm').hidden = false;
-      await env.save(cur); renderStats();
-    } catch (e) { prog.className = 'dmsg err'; prog.textContent = 'تعذّر التجهيز: ' + ((e && e.code === 'NO_TOKEN') ? 'سجّل الدخول للوحة الإدارة أولاً.' : (e && e.message) || e); }
-    finally { running = false; $('resRun').disabled = false; renderTotal(); }
+    }
   }
   async function onYes() {
     if (running || !plan) return; running = true; stopReq = false; $('resYes').disabled = true; $('resNo').textContent = 'إيقاف'; var m = $('resCMsg'); m.className = 'dmsg'; m.textContent = 'جارٍ إنشاء التعويضات…';
@@ -346,7 +373,7 @@
     try {
       var r = await createAll(cur, p, function (ok, fail, i, n) { m.textContent = 'جارٍ الإنشاء: ' + i + ' / ' + n + (fail ? ' (فشل ' + fail + ')' : '') + etaText(n - i, RATE.comp); }, p.gate);
       m.className = 'dmsg ' + (r.fail ? 'err' : 'ok');
-      m.textContent = 'تم إنشاء ' + r.ok + ' تعويض.' + (r.stopped ? '\nأُوقف يدوياً؛ أعد الضغط على «تعويض» لاستكمال المتبقي.' : '') + (r.fail ? '\nفشل ' + r.fail + ': ' + r.errs[0] + '\nتحقق من صفحة Compensations قبل إعادة المحاولة.' : '\nتجدها في Compensations بحالة Pending؛ يمكنك اعتمادها من زر «اعتماد التعويضات».');
+      m.textContent = 'تم إنشاء ' + r.ok + ' تعويض.' + (r.dups ? '\nمنها ' + r.dups + ' أبلغ النظام أنها مكررة، راجعها في Compensations.' : '') + (r.stopped ? '\nأُوقف يدوياً؛ أعد الضغط على «تعويض» لاستكمال المتبقي.' : '') + (r.fail ? '\nفشل ' + r.fail + ': ' + r.errs[0] + '\nتحقق من صفحة Compensations قبل إعادة المحاولة.' : '\nتجدها في Compensations بحالة Pending؛ يمكنك اعتمادها من زر «اعتماد التعويضات».');
     } catch (e) { m.className = 'dmsg err'; m.textContent = 'توقف: ' + ((e && e.message) || e); }
     finally { running = false; stopReq = false; plan = null; $('resNo').disabled = false; $('resNo').textContent = 'إغلاق'; $('resYes').textContent = 'تم'; renderStats(); }
   }
@@ -494,7 +521,7 @@
         var cp = caps[key]; if (cp.cs.indexOf(c.group) < 0) cp.cs.push(c.group);
         x.t.forEach(function (t, i) {
           n++; cp.n++; cp.amt += a;
-          trips.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), x.p || '', String(t), tstamp(x.tm && x.tm[i]), a ? { v: a, s: 2 } : '', dm[t] ? (dm[t].approvedAt ? 'معتمدة' : (dm[t].existing ? 'عُوّضت سابقاً' : 'عُوّضت · بانتظار الاعتماد')) : 'مستحقة', dm[t] && dm[t].existing ? (dm[t].why || 'تعويض سابق في لوحة الإدارة') : '']);
+          trips.push([c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), x.p || '', String(t), tstamp(x.tm && x.tm[i]), a ? { v: a, s: 2 } : '', dm[t] ? (dm[t].approvedAt ? 'معتمدة' : (dm[t].existing ? 'عُوّضت سابقاً' : 'عُوّضت · بانتظار الاعتماد' + (dm[t].again ? ' (دفعة ثانية)' : ''))) : 'مستحقة', dm[t] && dm[t].existing ? (dm[t].why || 'تعويض سابق في لوحة الإدارة') : '']);
         });
       });
       var tot = r3(a * n); gTrips += n; gTot += tot;
@@ -915,5 +942,5 @@
   }
   function init(e) { env = e; }
 
-  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
