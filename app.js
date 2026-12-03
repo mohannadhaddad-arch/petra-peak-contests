@@ -846,6 +846,12 @@
     });
   }
   function renderAll() { updateHint(); renderChips(); renderSend(); renderPlaces(); renderLog(); }
+  // a hand-over link like .../?p=Waseem&n=1 presets the group-name prefix (and first number) once, then cleans the address
+  try {
+    var qp = new URLSearchParams(location.search), qpP = (qp.get('p') || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 20), qpN = parseInt(qp.get('n'), 10);
+    if (qpP) { state.prefix = qpP; if (qpN > 0 && !state.contests.length) state.nextGroup = qpN; save(); }
+    if (qp.has('p') || qp.has('n')) history.replaceState(null, '', location.pathname + location.hash);
+  } catch (e) {}
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
   PKR.init({ zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
