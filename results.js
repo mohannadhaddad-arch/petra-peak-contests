@@ -940,7 +940,33 @@
     build(); cur = c; plan = null; aplan = null; $('resOne').checked = false; $('resConfirm').hidden = true; $('resAppr').hidden = true; $('resProg').textContent = ''; $('resMode').value = (c.res && c.res.mode) || 'duration';
     renderInfo(); renderStats(); $('resModal').hidden = false;
   }
-  function init(e) { env = e; }
+  // ---------- automatic measurement: results + impact for every contest, 30 min after it ended ----------
+  var autoBusy = false, autoTried = {}, autoTimer = null;
+  function autoDue(c, now) {
+    if (!c || !c.sent || !c.sent.ts || !c.sent.groupId || c.lat == null) return false;
+    var dur = QUICK[c.quick]; if (!dur) return false;
+    var end = c.sent.ts + dur * 60000;
+    if (now < end + 30 * 60000 || now > end + 3 * 86400000) return false;
+    if (c.res && c.res.imp) return false;
+    var t = autoTried[c.id]; if (t && (t.n >= 3 || now - t.at < 30 * 60000)) return false;
+    return true;
+  }
+  async function autoTick() {
+    if (autoBusy || running || !env) return;
+    var st = env.getState(), now = Date.now(); if (!st || !st.contests) return;
+    var due = st.contests.filter(function (x) { return autoDue(x, now); }).sort(function (a, b) { return a.sent.ts - b.sent.ts; }), c = due[0];
+    if (!c) return;
+    autoBusy = true; var t = autoTried[c.id] = autoTried[c.id] || { n: 0, at: 0 }; t.at = now;
+    try {
+      var noop = function () {};
+      if (!c.res) { c.res = await computeResults(c, 'duration', noop); await env.save(c); }
+      c.res.imp = await computeImpact(c, noop); await env.save(c);
+      if (env.toast) env.toast('قِيس أثر ' + (c.group || '') + ' تلقائياً');
+    } catch (e) { if (e && e.code === 'NO_TOKEN') delete autoTried[c.id]; else t.n++; }
+    finally { autoBusy = false; }
+  }
+  function autoStart() { if (autoTimer || typeof document === 'undefined') return; autoTimer = setInterval(autoTick, 120000); setTimeout(autoTick, 15000); }
+  function init(e) { env = e; autoStart(); }
 
-  g.PKR = { computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
