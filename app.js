@@ -586,7 +586,10 @@
     L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', Object.assign({ pane: 'labels' }, topt)).addTo(map);
     var errs = 0; base.on('tileerror', function () { errs++; if (errs === 6) toast('تعذّر تحميل خريطة الأساس، الخلايا ما زالت تعمل.'); });
     polyLayer = L.layerGroup().addTo(map); markerLayer = L.layerGroup().addTo(map); drawMarkers();
-    map.createPane('schools').style.zIndex = 620; schoolLayer = L.layerGroup(); drawSchools();
+    map.createPane('schools').style.zIndex = 620; schoolLayer = L.layerGroup();
+    map.createPane('schoolLbl').style.zIndex = 615; map.getPane('schoolLbl').style.pointerEvents = 'none';
+    map.on('zoomend moveend', function () { drawSchoolLabels(); });
+    drawSchools();
     map.on('popupopen', function (ev) {
       var node = ev.popup.getElement && ev.popup.getElement(), b = node && node.querySelector('.schBtn'); if (!b) return;
       b.addEventListener('click', function () { var s = PKS.SCHOOLS[+b.dataset.i]; if (s) { map.closePopup(); fillFromMap(s[0], s[1], s[2], 0, 1, true); } });
@@ -605,12 +608,25 @@
   // schools (OpenStreetMap list in schools.js): orange dots, tap one to prepare a contest around it
   function drawSchools() {
     if (!schoolLayer) return; schoolLayer.clearLayers();
-    if (!settings.schools) { if (map.hasLayer(schoolLayer)) map.removeLayer(schoolLayer); return; }
+    if (!settings.schools) { if (map.hasLayer(schoolLayer)) map.removeLayer(schoolLayer); drawSchoolLabels(); return; }
     ((window.PKS && PKS.SCHOOLS) || []).forEach(function (s, i) {
       var m = L.circleMarker([s[1], s[2]], { pane: 'schools', radius: 5, color: '#7A3E00', weight: 2, fillColor: '#EC7C01', fillOpacity: .95 }).addTo(schoolLayer);
       m.bindPopup('<div style="font:700 13px Tahoma;direction:rtl;min-width:150px">' + esc(s[0]) + '</div><button class="btn small cta schBtn" data-i="' + i + '" type="button" style="margin-top:6px">تجهيز مسابقة هنا</button>');
     });
-    schoolLayer.addTo(map);
+    schoolLayer.addTo(map); drawSchoolLabels();
+  }
+  // school names next to the dots: only from zoom 14 so they do not pile up
+  var schoolLblLayer = null, SCH_LBL_ZOOM = 14;
+  function drawSchoolLabels() {
+    if (!schoolLblLayer) schoolLblLayer = L.layerGroup();
+    schoolLblLayer.clearLayers();
+    if (!settings.schools || map.getZoom() < SCH_LBL_ZOOM) { if (map.hasLayer(schoolLblLayer)) map.removeLayer(schoolLblLayer); return; }
+    var b = map.getBounds().pad(0.1);
+    ((window.PKS && PKS.SCHOOLS) || []).forEach(function (s) {
+      if (!b.contains([s[1], s[2]])) return;
+      L.marker([s[1], s[2]], { interactive: false, pane: 'schoolLbl', icon: L.divIcon({ className: '', html: '<div class="slbl">' + esc(s[0]) + '</div>', iconSize: [0, 0] }) }).addTo(schoolLblLayer);
+    });
+    schoolLblLayer.addTo(map);
   }
   function drawMarkers() {
     if (!markerLayer) return; markerLayer.clearLayers();
