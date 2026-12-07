@@ -81,7 +81,7 @@
   function create(opts) {
     var running = false, again = false, timer = null;
     async function post(cfg, body) {
-      var res = await fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ key: cfg.key }, body)) });
+      var res = await fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ key: cfg.key, ns: cfg.ns }, body)) });
       var txt = await res.text(), j;
       try { j = JSON.parse(txt); } catch (e) { throw new Error('رد غير مفهوم من خادم المزامنة (تأكد من الرابط)'); }
       if (!j.ok && !j.conflict) throw new Error(j.error === 'forbidden' ? 'كلمة سر المزامنة غير صحيحة' : (j.error || 'فشلت المزامنة'));
@@ -117,5 +117,6 @@
     return { syncNow: syncNow, schedule: schedule };
   }
 
-  g.PKSync = { stampState: stampState, snapshotOf: snapshotOf, mergeStates: mergeStates, payloadOf: payloadOf, sigData: sigData, create: create };
+  function nsName(x) { var n = String(x || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 20); return n || 'default'; }   // who the devices belong to: one private store per name
+  g.PKSync = { nsName: nsName, stampState: stampState, snapshotOf: snapshotOf, mergeStates: mergeStates, payloadOf: payloadOf, sigData: sigData, create: create };
 })(typeof self !== 'undefined' ? self : window);

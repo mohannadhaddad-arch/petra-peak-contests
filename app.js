@@ -830,7 +830,10 @@
   // ---------- sync between devices ----------
   var SYNC_CFG = 'pk_sync_cfg_v1', SYNC_ST = 'pk_sync_status_v1', syncTimer = null;
   var syncer = PKSync.create({
-    getCfg: async function () { return LS.get(SYNC_CFG, null); },
+    getCfg: async function () {   // devices sync through the team script (a Sheet): its settings win, the old standalone script is a fallback
+      var t = LS.get(TEAM_CFG, null); if (t && t.url && t.key) return { url: t.url, key: t.key, ns: PKSync.nsName(t.ns || state.prefix) };
+      return LS.get(SYNC_CFG, null);
+    },
     getLocal: async function () { return state; },
     setLocal: async function (m) {
       state.places = m.places; state.contests = m.contests; state.tomb = m.tomb; state.nextGroup = m.nextGroup;
@@ -858,15 +861,16 @@
     else { el.textContent = 'تعذّر الإرسال (' + hhmm + '): ' + (s.msg || ''); el.style.color = '#C70010'; }
   }
   $('teamSave').addEventListener('click', function () {
-    var url = $('teamUrl').value.trim(), key = $('teamKey').value;
+    var url = $('teamUrl').value.trim(), key = $('teamKey').value, old = LS.get(TEAM_CFG, null) || {};
+    if (!key) key = old.key || '';
     if (!/^https:\/\/script\.google\.com\//.test(url)) { toast('الرابط يجب أن يبدأ بـ https://script.google.com/'); return; }
     if (!key) { toast('اكتب كلمة سر الداشبورد'); return; }
-    LS.set(TEAM_CFG, { url: url, key: key }); LS.set(TEAM_LAST, {}); $('teamKey').value = ''; $('teamStatus').textContent = 'جارٍ التجربة…'; teamer.syncNow(true);
+    LS.set(TEAM_CFG, { url: url, key: key, ns: PKSync.nsName($('teamNs').value.trim() || state.prefix) }); syncer.syncNow(); LS.set(TEAM_LAST, {}); $('teamKey').value = ''; $('teamStatus').textContent = 'جارٍ التجربة…'; teamer.syncNow(true);
   });
   $('teamNow').addEventListener('click', function () { $('teamStatus').textContent = 'جارٍ الإرسال…'; teamer.syncNow(true); });
   $('teamOpen').addEventListener('click', function () { var c = LS.get(TEAM_CFG, null), u = (c && c.url) || $('teamUrl').value.trim(); if (u) window.open(u, '_blank'); else toast('اكتب رابط الداشبورد أولاً'); });
   setInterval(function () { teamer.syncNow(); }, 60000);
-  (function () { var c = LS.get(TEAM_CFG, null); if (c && c.url) $('teamUrl').value = c.url; renderTeamStatus(LS.get(TEAM_ST, null)); })();
+  (function () { var c = LS.get(TEAM_CFG, null); if (c && c.url) $('teamUrl').value = c.url; $('teamNs').value = PKSync.nsName((c && c.ns) || state.prefix); renderTeamStatus(LS.get(TEAM_ST, null)); })();
   function renderSyncStatus(s) {
     var el = $('syncStatus'); if (!el) return;
     if (!s || s.state === 'off') { el.textContent = 'المزامنة غير مفعّلة.'; el.style.color = ''; return; }

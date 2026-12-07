@@ -678,29 +678,36 @@
   // during the contest window, against (1) the same circle and hours one week earlier and (2) the rest of the zone, now vs a week earlier.
   // net effect = (area change) - (rest-of-zone change), with a z-score so a small difference is not called a result.
   function split(c, trips, excl) { // excl = circles of OTHER contests in the same hours: kept out of the comparison group
-    var pt = { lat: +c.lat, lng: +c.lng }, rad = Number(c.radius) || 2, a = { t: 0, c: 0 }, o = { t: 0, c: 0 };
+    var pt = { lat: +c.lat, lng: +c.lng }, rad = Number(c.radius) || 2, a = { t: 0, c: 0 }, o = { t: 0, c: 0 }, r = { t: 0, c: 0 };
     (trips || []).forEach(function (t) {
       if (!isFinite(t.lat) || !isFinite(t.lng)) return;
-      var inA = km(pt, t) <= rad; if (!inA && (excl || []).some(function (e) { return km(e, t) <= e.r; })) return;
+      var d = km(pt, t), inA = d <= rad; if (!inA && (excl || []).some(function (e) { return km(e, t) <= e.r; })) return;
       var b = inA ? a : o; b.t++; if (t.state === 'COMPLETED') b.c++;
+      if (!inA && d <= rad + 4) { r.t++; if (t.state === 'COMPLETED') r.c++; }   // the ring just outside the circle: a closer comparison group
     });
-    return { a: a, o: o };
+    return { a: a, o: o, r: r };
   }
   function pq(x) { return x.t ? x.c / x.t : 0; }
   function vq(x) { var p = pq(x); return x.t ? p * (1 - p) / x.t : 0; }
   function pc(x) { return x.t ? Math.round(1000 * x.c / x.t) / 10 : null; }
   var IMP_TXT = { yes: 'ساعدت ✓', neg: 'لم تساعد (الإكمال أسوأ من المتوقع)', flat: 'لا فرق واضح', small: 'العينة صغيرة: غير حاسم', no: 'لا بيانات كافية' };
   function impVerdict(o) {
+    o.note = null;
     if (!o.ok) return 'no';
     if (o.a1.t < 30 || o.a0.t < 30 || o.partial) return 'small';
-    if (o.z >= 1.64 && o.up > 0) return 'yes';
-    if (o.z <= -1.64) return 'neg';
-    return 'flat';
+    var v = (o.z >= 1.64 && o.up > 0) ? 'yes' : (o.z <= -1.64 ? 'neg' : 'flat');
+    if (v === 'flat') return v;
+    // quality checks: a result must hold against the nearby ring too, and must not already be there before the contest started
+    if (o.upR != null && ((v === 'yes' && o.upR <= 0) || (v === 'neg' && o.upR >= 0))) { o.note = 'ring'; return 'flat'; }
+    if (o.pre && o.pre.ok && o.pre.n >= 40 && o.pre.up * o.up > 0 && Math.abs(o.pre.up) >= 0.6 * Math.abs(o.up) && Math.abs(o.pre.z) >= 1.28) { o.note = 'pre'; return 'flat'; }
+    return v;
   }
   function impactStats(c, now, week, excl) {
-    var n = split(c, now, excl), w = split(c, week, excl), o = { a1: n.a, o1: n.o, a0: w.a, o0: w.o };
+    var n = split(c, now, excl), w = split(c, week, excl), o = { a1: n.a, o1: n.o, a0: w.a, o0: w.o, r1: n.r, r0: w.r };
     o.ok = o.a1.t > 0 && o.a0.t > 0 && o.o1.t > 0 && o.o0.t > 0;
+    o.dA = o.a0.t ? o.a1.t / o.a0.t : null; o.dO = o.o0.t ? o.o1.t / o.o0.t : null;   // how much the number of requests changed, area vs rest of zone
     if (o.ok) {
+      if (o.r1.t >= 50 && o.r0.t >= 50) o.upR = (pq(o.a1) - pq(o.a0)) - (pq(o.r1) - pq(o.r0));
       o.up = (pq(o.a1) - pq(o.a0)) - (pq(o.o1) - pq(o.o0));
       o.se = Math.sqrt(vq(o.a1) + vq(o.a0) + vq(o.o1) + vq(o.o0)); o.z = o.se ? o.up / o.se : 0;
       o.extra = o.up * o.a1.t; o.extraSe = o.se * o.a1.t;
@@ -735,10 +742,16 @@
   async function computeImpact(c, onProgress) {
     var zone = (env.zone && env.zone()) || 'Jordan::Amman', dur = QUICK[c.quick], now = Date.now(), W = 7 * 86400000;
     if (!dur) throw new Error('المسابقة بلا مدة محددة (Never): لا يمكن قياس أثرها.');
-    var win = windowOf(c, 'duration', now), wait = gate(RATE.imp);
-    var a = await pullZone(zone, win.from, win.to, wait, 'طلبات فترة المسابقة', onProgress), b = await pullZone(zone, win.from - W, win.to - W, wait, 'نفس الفترة الأسبوع الماضي', onProgress);
+    var win = windowOf(c, 'duration', now), wait = gate(RATE.imp), PRE = 30 * 60000, POST = 30 * 60000, toPull = Math.min(win.to + POST, now);
+    // one pull per week covers: 30 min before, the contest itself, 30 min after (the checks below slice it by time)
+    var a = await pullZone(zone, win.from - PRE, toPull, wait, 'طلبات فترة المسابقة', onProgress), b = await pullZone(zone, win.from - PRE - W, toPull - W, wait, 'نفس الفترة الأسبوع الماضي', onProgress);
+    var cut = function (trips, t0, t1, keepBad) { return trips.filter(function (t) { var x = Date.parse(t.createdAt); return isNaN(x) ? !!keepBad : (x >= t0 && x < t1); }); };
     var excl = env.getState().contests.filter(function (x) { return x.id !== c.id && x.sent && x.lat != null && Math.abs(x.sent.ts - c.sent.ts) < 4 * 3600000; }).map(function (x) { return { lat: +x.lat, lng: +x.lng, r: Number(x.radius) || 2 }; });
-    var s = impactStats(c, a.trips, b.trips, excl); s.excl = excl.length; s.partial = a.partial || b.partial; s.verdict = impVerdict(s);
+    var s = impactStats(c, cut(a.trips, win.from, win.to, true), cut(b.trips, win.from - W, win.to - W, true), excl); s.excl = excl.length; s.partial = a.partial || b.partial;
+    function side(t0, t1) { var q = impactStats(c, cut(a.trips, t0, t1), cut(b.trips, t0 - W, t1 - W), excl); return q.ok ? { ok: true, up: q.up, z: q.z, n: q.a1.t } : { ok: false }; }
+    s.pre = side(win.from - PRE, win.from);
+    s.post = toPull >= win.to + POST ? side(win.to, win.to + POST) : { ok: false };
+    s.verdict = impVerdict(s);
     s.at = now; s.zone = zone; s.from = win.from; s.to = win.to; s.early = now < c.sent.ts + dur * 60000 + 30 * 60000; return s;
   }
   async function prepareImp(cs, onProgress) { // measure the ones not measured yet (needs results first); returns the errors
@@ -752,6 +765,47 @@
   }
   function f1(x) { return (Math.round(x * 10) / 10); }
   function sgn(x) { return (x >= 0 ? '+' : '') + f1(x); }
+  // ---------- what to do with the result: reasons + alternatives ----------
+  function pct0(x) { return (x >= 0 ? '+' : '') + Math.round(x * 100) + '%'; }
+  function advise(c) {
+    var i = c.res && c.res.imp; if (!i || !i.ok) return null;
+    var r = c.res, reached = r.reached || 0, drv = r.drivers || 0, part = reached ? drv / reached : null, trips = r.trips || 0;
+    var inc = trips > 0 ? i.extra / trips : null, dd = (i.dA != null && i.dO != null && i.dO > 0) ? i.dA / i.dO : null, why = [], act = [], head;
+    var lowPart = part != null && part < 0.03;
+    if (i.verdict === 'yes') {
+      head = 'المسابقة ساعدت';
+      if (inc != null && trips >= 10) why.push('من كل 10 رحلات دفعنا لها نحو ' + Math.max(0, Math.min(10, Math.round(inc * 10))) + ' كانت إضافية فعلاً.');
+      if (inc != null && trips >= 10 && inc < 0.3) act.push('معظم ما دُفع لرحلات كانت ستحدث بدون مسابقة: جرّب مبلغاً أقل أو مدة أقصر لنفس المنطقة.');
+      else act.push('كرّرها في نفس المنطقة والساعة، وراقب تكلفة الرحلة الإضافية.');
+    } else if (i.verdict === 'neg') {
+      head = 'المسابقة لم تساعد (الإكمال أسوأ من المتوقع). البدائل المقترحة:';
+      if (i.excl > 0) why.push('تداخلت مع ' + i.excl + ' مسابقة قريبة في نفس الساعات.');
+      if (dd != null && dd > 1.25) { why.push('الطلب في المنطقة زاد ' + pct0(dd - 1) + ' أكثر من باقي المنطقة، والكباتن لم يكفوا لتغطيته.'); act.push('وسّع الدائرة إلى 3 كم، وأرسل قبل الذروة بـ 15 إلى 20 دقيقة، وكرّر المسابقة بعد 30 دقيقة.'); }
+      if (lowPart) { why.push('المشاركة ضعيفة: ' + f1(part * 100) + '% فقط ممن وصلهم الإشعار أنجزوا.'); act.push('ارفع المبلغ (جرّب ×1.5) واكتبه في عنوان الإشعار، وقصّر المدة إلى 30 دقيقة.'); }
+      else if (part != null) { why.push('الكباتن شاركوا لكن الإكمال لم يتحسن: قد تسحب المسابقة كباتن من مناطق مجاورة أو تُنجز رحلات قصيرة فقط.'); act.push('صغّر الدائرة إلى 1 - 1.5 كم، أو شغّل مسابقتين متجاورتين معاً حتى لا يُسحب الكباتن من الجوار.'); }
+      act.push('استعن بكباتن زون مجاور (أداة تبديل الزون) أو اطلب من فريق التسعير رفع السعر في هذه المنطقة والساعة.');
+      act.push('جرّب تجربة تبادلية: منطقتان متشابهتان في نفس الوقت، مسابقة في واحدة فقط، ثم قارن النتيجة.');
+    } else {
+      head = i.verdict === 'small' ? 'النتيجة غير حاسمة (عينة صغيرة)' : 'لا فرق واضح';
+      if (i.note === 'pre') why.push('التغيّر كان موجوداً قبل بدء المسابقة (اتجاه سابق)، فلا يُنسب إليها.');
+      if (i.note === 'ring') why.push('مقارنتان (باقي المنطقة والحلقة المجاورة) اختلفتا في الاتجاه، فلا يُعتمد الحكم.');
+      if (i.verdict === 'small') act.push('اجمع أكثر من مسابقة بنفس النمط (التقرير المجمّع) قبل الحكم عليها.');
+      if (lowPart) { why.push('المشاركة ضعيفة: ' + f1(part * 100) + '% فقط ممن وصلهم الإشعار أنجزوا.'); act.push('ارفع المبلغ (جرّب ×1.5) أو وسّع الدائرة قليلاً.'); }
+      else if (i.verdict === 'flat' && inc != null && trips >= 10) act.push('المكافأة تُدفع بلا أثر ظاهر: جرّب مبلغاً أقل لنفس المنطقة، أو خصّص المسابقات لساعات الضغط الأعلى.');
+    }
+    return { head: head, why: why, act: act };
+  }
+  function impExtra(c) { // the extra lines of the impact box: context checks + advice
+    var i = c.res && c.res.imp; if (!i || !i.ok) return '';
+    var h = '';
+    if (i.dA != null && i.dO != null) h += '<br>عدد الطلبات: المنطقة ' + pct0(i.dA - 1) + ' مقابل ' + pct0(i.dO - 1) + ' لباقي المنطقة';
+    if (i.upR != null) h += '<br>مقارنة بالحلقة المجاورة (حتى 4 كم): <b>' + sgn(i.upR * 100) + ' نقطة</b>';
+    if (i.pre && i.pre.ok) h += '<br>قبل المسابقة بنصف ساعة: ' + sgn(i.pre.up * 100) + ' نقطة';
+    if (i.post && i.post.ok) h += ' · بعد انتهائها بنصف ساعة: ' + sgn(i.post.up * 100) + ' نقطة';
+    var a = advise(c);
+    if (a) h += '<div style="margin-top:8px;padding:6px 8px;background:#fff;border:1px solid #E3E2E9;border-radius:8px;font-weight:600"><b>' + esc(a.head) + '</b>' + (a.why.length || a.act.length ? '<ul style="margin:4px 16px;padding:0">' + a.why.concat(a.act).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+    return h;
+  }
   function impHTMLone(c) { // the box in the results dialog
     var i = c.res && c.res.imp; if (!i) return '';
     if (!i.ok) return '<b>' + IMP_TXT.no + '</b><div class="hint">لا طلبات كافية داخل المنطقة أو خارجها في إحدى الفترتين.</div>';
@@ -759,13 +813,31 @@
     return '<b>' + IMP_TXT[i.verdict] + '</b><br>الإكمال في المنطقة: <b>' + pc(i.a1) + '%</b> (' + i.a1.c + '/' + i.a1.t + ') مقابل ' + pc(i.a0) + '% الأسبوع الماضي (' + i.a0.c + '/' + i.a0.t + ')' +
       '<br>باقي المنطقة: ' + pc(i.o1) + '% مقابل ' + pc(i.o0) + '%' +
       '<br>الفرق الصافي: <b>' + sgn(i.up * 100) + ' نقطة</b> ≈ <b>' + sgn(i.extra) + ' رحلة</b> (±' + f1(1.96 * i.extraSe) + ')' + cost +
-      '<br><span style="font-weight:400;font-size:12px">قيست ' + hhmm(i.at) + (i.early ? ' · انتهت المسابقة منذ أقل من نصف ساعة، قد تتغير الأرقام' : '') + (i.partial ? ' · بيانات مبتورة (طلبات كثيرة)' : '') + '</span>';
+      '<br><span style="font-weight:400;font-size:12px">قيست ' + hhmm(i.at) + (i.early ? ' · انتهت المسابقة منذ أقل من نصف ساعة، قد تتغير الأرقام' : '') + (i.partial ? ' · بيانات مبتورة (طلبات كثيرة)' : '') + '</span>' + impExtra(c);
   }
   function impRows(cs) {
     return cs.filter(function (c) { return c.res && c.res.imp; }).map(function (c) {
       var i = c.res.imp; if (!i.ok) return [c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), '', '', '', '', '', '', '', '', '', '', IMP_TXT.no];
       return [c.group || '', c.area || '', tstamp(c.sent && c.sent.ts), i.a1.t, i.a1.c, pc(i.a1), i.a0.t, i.a0.c, pc(i.a0), pc(i.o1), pc(i.o0), f1(i.up * 100), f1(i.extra), IMP_TXT[i.verdict]];
     });
+  }
+  function learnLines(cs) { // which settings worked best across the measured contests (needs at least 2 contests per group)
+    var dims = [
+      ['أثر حسب الساعة', function (c) { var h = new Date(c.sent.ts).getHours(); return h < 7 ? 'قبل 7' : h < 8 ? '7-8' : h < 9 ? '8-9' : h < 14 ? '9-14' : '14 فما فوق'; }],
+      ['أثر حسب المبلغ', function (c) { var a = amtOf(c); return !a ? null : a < 0.5 ? 'أقل من 0.5' : a < 1 ? '0.5 - 0.99' : '1 فأكثر'; }],
+      ['أثر حسب نصف القطر', function (c) { var r = Number(c.radius) || 2; return r <= 1.5 ? 'حتى 1.5 كم' : r <= 2.5 ? '2 كم' : 'أكثر من 2.5 كم'; }]
+    ], L = [];
+    dims.forEach(function (d) {
+      var g = {};
+      cs.forEach(function (c) {
+        var i = c.res && c.res.imp; if (!i || !i.ok || !c.sent) return; var k = d[1](c); if (!k) return;
+        var x = g[k] || (g[k] = { n: 0, t: 0, upw: 0, ex: 0, paid: 0 }); x.n++; x.t += i.a1.t; x.upw += i.up * i.a1.t; x.ex += i.extra; x.paid += amtOf(c) ? paidOf(c) : 0;
+      });
+      var ks = Object.keys(g).filter(function (k) { return g[k].n >= 2 && g[k].t > 0; }); if (ks.length < 2) return;
+      ks.sort(function (x, y) { return (g[y].upw / g[y].t) - (g[x].upw / g[x].t); });
+      L.push([d[0], ks.map(function (k) { var x = g[k]; return k + ': ' + sgn(x.upw / x.t * 100) + ' نقطة (' + x.n + ' مسابقات' + (x.ex > 0 && x.paid > 0 ? '، ~' + money(r3(x.paid / x.ex)) + ' د لكل رحلة إضافية' : '') + ')'; }).join(' | ')]);
+    });
+    return L;
   }
   function impSummaryLines(cs) {
     var o = impactAll(cs), L = [];
@@ -777,6 +849,8 @@
       L.push(['المبلغ المستحق للتعويض', o.noAmt ? 'غير مكتمل: لم يُكتب مبلغ لـ ' + o.noAmt + ' مسابقة' : money(r3(o.paid)) + ' دينار']);
       L.push(['تكلفة الرحلة الإضافية', o.costPer ? '~' + money(r3(o.costPer)) + ' دينار' : '—']);
     }
+    if (o.n >= 4) learnLines(cs).forEach(function (x) { L.push(x); });
+    L.push(['ضوابط الجودة', 'يُقارن أيضاً بحلقة حتى 4 كم حول الدائرة، ويُفحص نصف ساعة قبل المسابقة وبعدها. إذا اختلفت الإشارات أو كان التغيّر موجوداً قبل المسابقة يُخفَّض الحكم إلى «لا فرق واضح».']);
     L.push(['طريقة الحساب', 'نسبة الإكمال = الرحلات المكتملة ÷ كل الطلبات التي نقطة التقاطها داخل دائرة المسابقة خلال فترتها، مقارنة بنفس المنطقة والساعات قبل أسبوع، مطروحاً منها تغيّر باقي المنطقة (لإلغاء أثر اليوم والطقس والحركة العامة). النتيجة لا تُعتبر حاسمة إلا إذا تجاوز الفرق هامش الخطأ.']);
     L.push(['تحفّظات', 'تُستثنى من «باقي المنطقة» دوائر المسابقات الأخرى المسجّلة في السجل في نفس الساعات (بما فيها مسابقات الزملاء إن كانت مسجّلة في نفس السجل). مسابقات غير مسجّلة (أو الأسبوع الماضي) تُقلّل الفرق الظاهر، أي أن الأثر الحقيقي قد يكون أكبر. للصورة الكاملة لعمل الفريق كله استخدم تقرير «اتجاه نسبة الإكمال لعمّان يوماً بيوم».']);
     return L;
@@ -974,5 +1048,5 @@
   function autoStart() { if (autoTimer || typeof document === 'undefined') return; autoTimer = setInterval(autoTick, 120000); setTimeout(autoTick, 120000); }
   function init(e) { env = e; autoStart(); }
 
-  g.PKR = { autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { advise: advise, learnLines: learnLines, autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);

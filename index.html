@@ -9,7 +9,7 @@
 <link rel="icon" href="icons/logo.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="lib/leaflet.css">
-<link rel="stylesheet" href="app.css?v=20261203e">
+<link rel="stylesheet" href="app.css?v=20261207a">
 </head>
 <body>
 <header class="hdr">
@@ -134,7 +134,7 @@
   <section id="v-log" class="view" hidden>
     <div class="card">
       <h2>المزامنة بين الأجهزة</h2>
-      <p class="hint">اللابتوب والجوال يتبادلان المواقع والمسابقات وحالة الإرسال تلقائياً. اتبع ملف Sync_Setup_AR.txt مرة واحدة.</p>
+      <p class="hint">اللابتوب والجوال يتبادلان المواقع والمسابقات وحالة الإرسال تلقائياً عبر إعدادات «الداشبورد المشترك» أدناه (ويجب أن يكون «اسم المزامنة» نفسه على جهازيك). الحقلان التاليان خياريان ولا يُستعملان إلا إذا لم يُضبط الداشبورد المشترك.</p>
       <label for="syncUrl">رابط المزامنة (Web app URL)</label>
       <input id="syncUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
       <label for="syncKey">كلمة سر المزامنة</label>
@@ -149,7 +149,9 @@
       <label for="teamUrl">رابط الداشبورد (Web app URL)</label>
       <input id="teamUrl" dir="ltr" placeholder="https://script.google.com/macros/s/.../exec">
       <label for="teamKey">كلمة سر الداشبورد</label>
-      <input id="teamKey" type="password" dir="ltr" autocomplete="off">
+      <input id="teamKey" type="password" dir="ltr" autocomplete="off" placeholder="اتركه فارغاً إن كان محفوظاً">
+      <label for="teamNs">اسم المزامنة بين أجهزتك (نفسه على اللابتوب والجوال)</label>
+      <input id="teamNs" dir="ltr" maxlength="20" placeholder="Haddad">
       <button class="btn primary block" id="teamSave">حفظ وتجربة</button>
       <button class="btn block" id="teamNow">إرسال الكل الآن</button>
       <button class="btn block" id="teamOpen">فتح الداشبورد</button>
@@ -244,11 +246,11 @@
 
 <div class="toast" id="toast"></div>
 <script src="lib/leaflet.js"></script>
-<script src="sync-core.js?v=20261203e"></script>
-<script src="team-sync.js?v=20261203e"></script>
-<script src="insights.js?v=20261203e"></script>
-<script src="schools.js?v=20261203e"></script>
-<script src="results.js?v=20261203e"></script>
-<script src="app.js?v=20261203e"></script>
+<script src="sync-core.js?v=20261207a"></script>
+<script src="team-sync.js?v=20261207a"></script>
+<script src="insights.js?v=20261207a"></script>
+<script src="schools.js?v=20261207a"></script>
+<script src="results.js?v=20261207a"></script>
+<script src="app.js?v=20261207a"></script>
 </body>
 </html>
