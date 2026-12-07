@@ -6,7 +6,7 @@
   function r1(x) { return Math.round(x * 10) / 10; }
   function numOrNull(x) { return x == null || x === '' || isNaN(Number(x)) ? null : Number(x); }
   function ownerOf(c) { var m = String(c.group || '').match(/^(.*?)\d+$/); return (m && m[1]) || 'غير معروف'; }
-  function rowOf(c) {
+  function rowOf(c, nr) {
     var r = c.res || {}, i = r.imp || null, done = (c.comp && c.comp.done) || {}, cn = 0, ap = 0, o = ownerOf(c);
     Object.keys(done).forEach(function (t) { var d = done[t]; if (d && d.id) { cn++; if (d.approvedAt) ap++; } });
     var ok = i && i.ok;
@@ -15,8 +15,20 @@
       am: c.amount == null ? '' : String(c.amount), u: c.unit || '', q: c.quick || '',
       rc: numOrNull(r.reached), dn: numOrNull(r.drivers), tr: numOrNull(r.trips), pt: numOrNull(r.amt),
       cn: cn, cs: Math.round(((c.comp && c.comp.total) || 0) * 1000) / 1000, ap: ap,
-      iv: i && i.verdict || null, iu: ok && i.up != null ? r1(i.up * 100) : null, ie: ok && i.extra != null ? r1(i.extra) : null
+      iv: i && i.verdict || null, iu: ok && i.up != null ? r1(i.up * 100) : null, ie: ok && i.extra != null ? r1(i.extra) : null,
+      nw: nr && nr[c.id] ? nr[c.id].nw : null, rt: nr && nr[c.id] ? nr[c.id].rt : null
     };
+  }
+  // per contest: how many of the captains who completed trips are new and how many also completed in an EARLIER contest (needs the saved list res.list)
+  function newRet(cs) {
+    var seen = {}, out = {};
+    cs.filter(function (c) { return c && c.sent && c.sent.ts && c.res && c.res.list; }).sort(function (a, b) { return a.sent.ts - b.sent.ts; }).forEach(function (c) {
+      var ids = {}, w = 0, ret = 0;
+      c.res.list.forEach(function (x) { var k = String(x.u || x.e || x.p || ''); if (!k || ids[k]) return; ids[k] = 1; w++; if (seen[k]) ret++; });
+      Object.keys(ids).forEach(function (k) { seen[k] = 1; });
+      out[c.id] = { nw: w - ret, rt: ret };
+    });
+    return out;
   }
   function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); }
 
@@ -29,9 +41,10 @@
         var cfg = await o.getCfg();
         if (!cfg || !cfg.url || !cfg.key) { o.onStatus({ state: 'off' }); return; }
         var cs = (await o.getContests()) || [], last = (await o.getLast()) || {}, now = Date.now(), rows = [], hs = {}, total = 0;
+        var nr = newRet(cs);
         cs.forEach(function (c) {
           if (!c || !c.sent || !c.sent.ts) return;
-          var r = rowOf(c), h = hash(JSON.stringify(r)); total++; hs[r.k] = h;
+          var r = rowOf(c, nr), h = hash(JSON.stringify(r)); total++; hs[r.k] = h;
           if (force || last[r.k] !== h) { r.up = now; rows.push(r); }
         });
         for (var i = 0; i < rows.length; i += 40) {
@@ -51,5 +64,5 @@
     return { syncNow: syncNow };
   }
 
-  g.PKTeam = { rowOf: rowOf, ownerOf: ownerOf, hash: hash, create: create };
+  g.PKTeam = { newRet: newRet, rowOf: rowOf, ownerOf: ownerOf, hash: hash, create: create };
 })(typeof self !== 'undefined' ? self : window);
