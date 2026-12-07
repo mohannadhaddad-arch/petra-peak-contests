@@ -35,7 +35,15 @@
     function pick(la, lb, keyf) {
       var map = {};
       (la || []).forEach(function (x) { map[keyf(x)] = x; });
-      (lb || []).forEach(function (y) { var k = keyf(y), x = map[k]; if (!x || (y.updatedAt || 0) > (x.updatedAt || 0)) map[k] = y; });
+      (lb || []).forEach(function (y) {
+        var k = keyf(y), x = map[k];
+        if (!x) { map[k] = y; return; }
+        var w = (y.updatedAt || 0) > (x.updatedAt || 0) ? y : x, l = w === y ? x : y;
+        // the newest copy wins, but computed results / compensation are never lost to a copy that has none
+        if (l.res && !w.res) { w = Object.assign({}, w, { res: l.res }); if (l.comp && !w.comp) w.comp = l.comp; }
+        else if (l.comp && !w.comp) w = Object.assign({}, w, { comp: l.comp });
+        map[k] = w;
+      });
       return map;
     }
     var pm = pick(a.places, b.places, function (p) { return 'p:' + p.name; });
