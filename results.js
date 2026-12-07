@@ -246,7 +246,7 @@
       '<div id="resMiss" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead" id="rmTitle">الذين لم ينجزوا</div><div class="dbody">' +
       '<input id="rmSearch" type="search" placeholder="بحث بالهاتف أو الـ ID أو الاسم" style="width:100%"><div id="rmCount" class="hint" style="margin:6px 0"></div><div id="rmList" class="resBox" style="max-height:380px"></div><div id="rmMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="rmLic" type="button">جلب الترخيص (Licensed + النوع)</button><button class="btn cta" id="rmCopy" type="button">نسخ القائمة</button><button class="btn cta" id="rmXlsx" type="button">تنزيل Excel</button><button class="btn" id="rmClose" type="button">إغلاق</button></div></div></div>' +
-      '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option><option value="miss">الذين لم ينجزوا (رقم الهاتف + ID الكابتن)</option><option value="imp">أثر المسابقات على نسبة الإكمال (الحكم العام)</option><option value="trend">اتجاه نسبة الإكمال لعمّان يوماً بيوم (يعكس عمل الفريق كله)</option></select>' +
+      '<div id="resPick" class="modal" hidden style="z-index:2050"><div class="dlg"><div class="dhead">تقرير التعويضات المستحقة</div><div class="dbody"><label for="pkType">نوع التقرير</label><select id="pkType" style="width:100%"><option value="comp">التعويضات المستحقة (كباتن ومبالغ)</option><option value="conv">وصول الإشعار والإنجاز (من وصله ومن أنجز ومن لم ينجز)</option><option value="miss">الذين لم ينجزوا (رقم الهاتف + ID الكابتن)</option><option value="imp">أثر المسابقات على نسبة الإكمال (الحكم العام)</option><option value="loyal">من يُنجز المسابقات: نفس الكباتن أم وجوه متغيّرة؟</option><option value="trend">اتجاه نسبة الإكمال لعمّان يوماً بيوم (يعكس عمل الفريق كله)</option></select>' +
       '<div class="hint" style="margin:6px 0">اختر مسابقة واحدة أو أكثر أو الكل. في تقرير التعويضات اكتب المبلغ لكل رحلة. المسابقات التي لم تُحسب نتائجها تُحسب تلقائياً.</div><div id="pkList" class="resBox" style="max-height:320px"></div><div id="pkMsg" class="dmsg"></div></div>' +
       '<div class="dfoot"><button class="btn cta" id="pkXlsx" type="button">تنزيل Excel</button><button class="btn cta" id="pkAppr" type="button">اعتماد التعويضات…</button><button class="btn" id="pkPrint" type="button">طباعة</button><button class="btn" id="pkAll" type="button">تحديد الكل</button><button class="btn" id="pkClose" type="button">إغلاق</button></div></div></div>' +
       '<div id="resConfirm" class="modal" hidden style="z-index:2100"><div class="dlg"><div class="dhead">تأكيد التعويض</div><div class="dbody"><label id="resAgainBox" class="chk" hidden style="display:flex;gap:6px;align-items:flex-start;font-weight:700;margin:0 0 8px;padding:8px;border:2px solid #C70010;border-radius:8px;background:#FFF3F3"><input id="resAgain" type="checkbox" style="width:auto;margin-top:3px"><span id="resAgainTxt"></span></label><div id="resCSum" class="summary"></div><div id="resCWarn" class="resWarn"></div><div id="resCMsg" class="dmsg"></div></div>' +
@@ -301,7 +301,7 @@
     var done = doneCount(c), ap = apprCount(c), left = todoTrips(c).length;
     $('resPrint').disabled = !r.trips; $('resXlsx').disabled = !r.trips; $('resAppBtn').disabled = running || !(done - ap > 0); box.hidden = false;
     box.innerHTML = 'وصلت المسابقة إلى <b>' + r.reached + '</b> كابتن · أنجز <b>' + r.drivers + '</b> (' + conv(c).pct + '%) · لم ينجز <b>' + conv(c).none + '</b> · <b>' + r.trips + '</b> رحلة في المنطقة' +
-      (done ? '<br>عُوّض ' + done + ' رحلة' + (ap ? ' · معتمد ' + ap : '') + ' · متبقٍ ' + left : '') +
+      (done ? '<br>عُوّض ' + done + ' رحلة' + (ap ? ' · معتمد ' + ap : '') + ' · متبقٍ ' + left : '') + loyOne(c) +
       '<br><span style="font-weight:400;font-size:12px">حُسبت ' + hhmm(r.at) + ' · من ' + hhmm(r.from) + ' إلى ' + hhmm(r.to) + (r.failed ? ' · تعذّر فحص ' + r.failed + ' كابتن' : '') + '</span>';
     var rows = dueRows(c), has = amtOf(c) > 0;
     list.innerHTML = rows.length ? '<div class="resBox"><table class="resT"><tr><th>الهاتف</th><th>رحلات</th><th>المستحق (دينار)</th><th>الحالة</th></tr>' +
@@ -839,6 +839,82 @@
     });
     return L;
   }
+  // ---------- are the captains who do the contests the same people, or different each time? ----------
+  // Uses the saved list of captains who completed trips in each contest (res.list). A captain counts as "returning" in a contest if he also
+  // completed trips in any EARLIER contest of the log (all sent contests are looked at, not only the chosen ones).
+  function capKey(x) { return String(x.u || x.e || x.p || ''); }
+  function loyalty(cs, all) {
+    all = (all && all.length ? all : cs).filter(function (c) { return c.sent && c.res && c.res.list; }).sort(function (a, b) { return a.sent.ts - b.sent.ts; });
+    var seen = {}, per = {}, who = {}, order = [];
+    all.forEach(function (c) {
+      var ids = {}, w = 0, ret = 0, retTrips = 0, trips = 0;
+      c.res.list.forEach(function (x) {
+        var k = capKey(x); if (!k || ids[k]) return; ids[k] = 1; w++; trips += x.t.length;
+        if (seen[k]) { ret++; retTrips += x.t.length; }
+      });
+      Object.keys(ids).forEach(function (k) { seen[k] = (seen[k] || 0) + 1; });
+      per[c.id] = { c: c, w: w, ret: ret, nw: w - ret, trips: trips, retTrips: retTrips, share: w ? ret / w : 0, first: order.length === 0 };
+      order.push(c.id);
+      c.res.list.forEach(function (x) { var k = capKey(x); if (!k) return; var o = who[k] || (who[k] = { p: x.p || '', n: 0, trips: 0, last: 0 }); o.n++; o.trips += x.t.length; if (c.sent.ts >= o.last) o.last = c.sent.ts; if (x.p) o.p = x.p; });
+    });
+    var chosen = {}; cs.forEach(function (c) { chosen[c.id] = 1; });
+    var rows = order.filter(function (id) { return chosen[id]; }).map(function (id) { return per[id]; });
+    var judged = rows.filter(function (r) { return !r.first && r.w >= 5; });   // the very first contest has nobody to be compared with
+    var jw = 0, jr = 0; judged.forEach(function (r) { jw += r.w; jr += r.ret; });
+    var keys = Object.keys(who), once = 0, few = 0, many = 0, parts = 0, core = 0, coreParts = 0;
+    keys.forEach(function (k) { var n = who[k].n; parts += n; if (n === 1) once++; else if (n <= 3) few++; else many++; if (n >= 3) { core++; coreParts += n; } });
+    var share = jw ? jr / jw : null, v = share == null ? 'none' : share >= 0.6 ? 'same' : share <= 0.35 ? 'change' : 'mixed';
+    var top = keys.map(function (k) { return who[k]; }).sort(function (a, b) { return b.n - a.n || b.trips - a.trips; });
+    return { rows: rows, distinct: keys.length, parts: parts, once: once, few: few, many: many, core: core, coreShare: parts ? coreParts / parts : 0, share: share, verdict: v, top: top, perId: per, n: all.length, judged: judged.length };
+  }
+  var LOY_TXT = { same: 'نفس الكباتن غالباً: أغلب من ينجز المسابقة سبق أن أنجز مسابقة سابقة', change: 'كباتن متغيّرون: أغلب من ينجز المسابقة وجه جديد', mixed: 'مزيج: جزء ثابت من الكباتن وجزء يتغيّر', none: 'لا توجد بيانات كافية للمقارنة' };
+  function loyOne(c) { // one line for the results dialog of a single contest
+    if (!env || !env.getState) return '';
+    var L = loyalty([c], env.getState().contests.filter(function (x) { return x.sent; })), r = L.perId[c.id];
+    if (!r || !r.w) return '';
+    if (r.first) return '<br>هذه أول مسابقة في السجل فلا يوجد ما نقارنها به لمعرفة الكباتن المتكررين.';
+    return '<br>من أنجزوا (' + r.w + '): <b>' + r.nw + ' وجه جديد</b> · <b>' + r.ret + ' سبق وأنجزوا في مسابقة سابقة</b> (' + Math.round(r.share * 100) + '%)';
+  }
+  function loyaltyLines(cs, all) {
+    var L = loyalty(cs, all), out = [];
+    out.push(['الحكم', LOY_TXT[L.verdict]]);
+    if (L.share != null) out.push(['نسبة المتكررين من إجمالي المنجزين (المسابقات بعد الأولى)', Math.round(L.share * 100) + '%']);
+    out.push(['كباتن مختلفون أنجزوا في كل المسابقات', L.distinct + ' كابتن (إجمالي ' + L.parts + ' مشاركة)']);
+    if (L.distinct) {
+      out.push(['أنجزوا مسابقة واحدة فقط', L.once + ' (' + Math.round(L.once / L.distinct * 100) + '%)']);
+      out.push(['أنجزوا 2–3 مسابقات', L.few + ' (' + Math.round(L.few / L.distinct * 100) + '%)']);
+      out.push(['أنجزوا 4 مسابقات أو أكثر', L.many + ' (' + Math.round(L.many / L.distinct * 100) + '%)']);
+      out.push(['النواة الثابتة (3 مسابقات فأكثر)', L.core + ' كابتن يمثلون ' + Math.round(L.coreShare * 100) + '% من كل المشاركات']);
+    }
+    out.push(['كيف نقرأها', L.verdict === 'same' ? 'المسابقة تدفع غالباً لكباتن كانوا سيعملون على أي حال، فالأثر الإضافي أقل. جرّب تقليل المكافأة لهم أو استهداف كباتن غير مشاركين (مثلاً من لم يُنجزوا في آخر مسابقتين).' : L.verdict === 'change' ? 'المسابقة تجذب وجوهاً جديدة كل مرة، وهذا جيد للوصول لكباتن أكثر، لكن راقب هل يعودون للعمل بدون مسابقة.' : 'وجود نواة ثابتة مع وجوه جديدة طبيعي؛ راقب نسبة النواة وقارنها بأثر كل مسابقة.']);
+    return out;
+  }
+  function loyRows(cs, all) {
+    return loyalty(cs, all).rows.map(function (r) {
+      return [r.c.group || '', r.c.area || '', tstamp(r.c.sent.ts), r.w, r.nw, r.ret, r.first ? '—' : Math.round(r.share * 100) + '%', r.trips, r.retTrips];
+    });
+  }
+  function loyTop(cs, all) { return loyalty(cs, all).top.slice(0, 200).map(function (x) { return [x.p || '—', x.n, x.trips, tstamp(x.last)]; }); }
+  function loyXlsxBytes(cs, all) {
+    var H = function (t) { return { v: t, s: 1 }; };
+    var sum = [[H('البند'), H('القيمة')]].concat(loyaltyLines(cs, all));
+    var rows = [[H('المسابقة'), H('المنطقة'), H('وقت الإرسال'), H('كباتن أنجزوا'), H('وجوه جديدة'), H('سبق وأنجزوا'), H('نسبة المتكررين'), H('رحلاتهم'), H('رحلات المتكررين')]].concat(loyRows(cs, all));
+    var top = [[H('الهاتف'), H('عدد المسابقات التي أنجزها'), H('رحلات مؤهلة (الكل)'), H('آخر مسابقة')]].concat(loyTop(cs, all));
+    return packXlsx([{ name: 'الحكم العام', rows: sum, widths: [44, 80] }, { name: 'لكل مسابقة', rows: rows, widths: [14, 24, 17, 12, 12, 12, 14, 12, 14] }, { name: 'الأكثر تكراراً', rows: top, widths: [18, 18, 18, 18] }]);
+  }
+  function loyHTML(cs, all, now) {
+    var L = loyaltyLines(cs, all), rows = loyRows(cs, all), top = loyTop(cs, all).slice(0, 30);
+    return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>الكباتن المشاركون في المسابقات</title><style>' +
+      '@page{size:A4 landscape;margin:12mm}body{font:13px "Segoe UI",Tahoma,Arial,sans-serif;color:#292935;margin:0}header{background:#043CA1;color:#fff;padding:14px 18px;border-bottom:5px solid #EC7C01}header h1{margin:0;font-size:20px}header div{opacity:.9;margin-top:4px}' +
+      'section{padding:10px 18px}table{width:100%;border-collapse:collapse;margin:8px 0}th,td{border:1px solid #C9CDDA;padding:4px 6px;text-align:center}th{background:#E8EEFB}td.l{text-align:right}.v{font-size:18px;font-weight:800;color:#043CA1}@media print{.noprint{display:none}}</style></head><body>' +
+      '<header><h1>من يُنجز المسابقات: نفس الكباتن أم وجوه متغيّرة؟</h1><div>Petra Ride · Supply &amp; Control Tower · أُعدّ في ' + esc(hhmm(now || Date.now())) + '</div></header>' +
+      '<div class="noprint" style="padding:8px 18px"><button onclick="window.print()" style="padding:8px 16px;font-size:14px">طباعة</button></div>' +
+      '<section><table>' + L.map(function (x, k) { return '<tr><th style="width:280px">' + esc(x[0]) + '</th><td class="l' + (k === 0 ? ' v' : '') + '">' + esc(x[1]) + '</td></tr>'; }).join('') + '</table>' +
+      '<table><tr><th>المسابقة</th><th>المنطقة</th><th>وقت الإرسال</th><th>أنجزوا</th><th>وجوه جديدة</th><th>سبق وأنجزوا</th><th>نسبة المتكررين</th><th>رحلاتهم</th><th>رحلات المتكررين</th></tr>' +
+      rows.map(function (r) { return '<tr>' + r.map(function (x, i) { return '<td' + (i === 1 ? ' class="l"' : '') + '>' + esc(x) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>' +
+      (top.length ? '<table><tr><th colspan="4">الكباتن الأكثر تكراراً (أعلى 30)</th></tr><tr><th>الهاتف</th><th>عدد المسابقات</th><th>رحلات مؤهلة</th><th>آخر مسابقة</th></tr>' + top.map(function (r) { return '<tr>' + r.map(function (x) { return '<td>' + esc(x) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>' : '') + '</section></body></html>';
+  }
+
   function impSummaryLines(cs) {
     var o = impactAll(cs), L = [];
     L.push(['الحكم العام', IMP_TXT[o.verdict]]);
@@ -979,9 +1055,9 @@
       var tr = ty === 'trend' ? await computeTrend(21, function (t) { msg.textContent = t; }) : null;
       var impErr = ty === 'imp' ? await prepareImp(cs, function (t) { msg.textContent = t; }) : [];
       var noAmt = cv ? [] : cs.filter(function (c) { return !amtOf(c) && c.res && c.res.trips; }).map(function (c) { return c.group; });
-      var pre = ty === 'imp' ? 'Impact_' : ty === 'miss' ? 'Not_completed_' : cv ? 'Reach_and_trips_' : 'Compensations_', XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-      if (kind === 'xlsx') { var nm = ty === 'trend' ? stampName('Amman_completion_trend') : cs.length === 1 ? stampName(pre + (cs[0].group || 'contest')) : stampName(pre + cs.length + '_contests'); if (ty === 'trend') downloadBytes(trendXlsxBytes(tr, pkSent()), nm, XL); else if (ty === 'imp') downloadBytes(impXlsxBytes(cs, Date.now()), nm, XL); else if (ty === 'miss') downloadBytes(missXlsxBytes(cs, Date.now()), nm, XL); else if (cv) downloadBytes(convXlsxBytes(cs, Date.now()), nm, XL); else exportXlsx(cs, nm); }
-      else { w.document.open(); w.document.write(ty === 'trend' ? trendHTML(tr, pkSent(), Date.now()) : ty === 'imp' ? impHTML(cs, Date.now()) : ty === 'miss' ? missHTML(cs, Date.now()) : cv ? convHTML(cs, Date.now()) : reportHTML(cs, Date.now())); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500); }
+      var pre = ty === 'loyal' ? 'Captains_loyalty_' : ty === 'imp' ? 'Impact_' : ty === 'miss' ? 'Not_completed_' : cv ? 'Reach_and_trips_' : 'Compensations_', XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      if (kind === 'xlsx') { var nm = ty === 'trend' ? stampName('Amman_completion_trend') : cs.length === 1 ? stampName(pre + (cs[0].group || 'contest')) : stampName(pre + cs.length + '_contests'); if (ty === 'trend') downloadBytes(trendXlsxBytes(tr, pkSent()), nm, XL); else if (ty === 'loyal') downloadBytes(loyXlsxBytes(cs, pkSent()), nm, XL); else if (ty === 'imp') downloadBytes(impXlsxBytes(cs, Date.now()), nm, XL); else if (ty === 'miss') downloadBytes(missXlsxBytes(cs, Date.now()), nm, XL); else if (cv) downloadBytes(convXlsxBytes(cs, Date.now()), nm, XL); else exportXlsx(cs, nm); }
+      else { w.document.open(); w.document.write(ty === 'trend' ? trendHTML(tr, pkSent(), Date.now()) : ty === 'loyal' ? loyHTML(cs, pkSent(), Date.now()) : ty === 'imp' ? impHTML(cs, Date.now()) : ty === 'miss' ? missHTML(cs, Date.now()) : cv ? convHTML(cs, Date.now()) : reportHTML(cs, Date.now())); w.document.close(); setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 500); }
       msg.className = 'dmsg ' + (noAmt.length ? '' : 'ok'); msg.textContent = (kind === 'xlsx' ? 'تم تنزيل الملف' : 'فُتح التقرير للطباعة') + ' (' + cs.length + ' مسابقة).' + (noAmt.length ? '\nلم يُكتب مبلغ لـ: ' + noAmt.join('، ') + ' (ستظهر المبالغ فارغة).' : '') + (impErr.length ? '\nتعذّر قياس: ' + impErr.join(' | ') : '') + (ty !== 'imp' && cv && missStale(cs).length ? '\nالقائمة غير كاملة (هاتف/ID) لـ: ' + missStale(cs).join('، ') + ' — افتح المسابقة واضغط «احسب النتائج» لها مرة أخرى.' : '');
     } catch (e) {
       if (w) { try { w.close(); } catch (x) {} }
@@ -1048,5 +1124,5 @@
   function autoStart() { if (autoTimer || typeof document === 'undefined') return; autoTimer = setInterval(autoTick, 120000); setTimeout(autoTick, 120000); }
   function init(e) { env = e; autoStart(); }
 
-  g.PKR = { advise: advise, learnLines: learnLines, autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
+  g.PKR = { loyalty: loyalty, loyaltyLines: loyaltyLines, loyXlsxBytes: loyXlsxBytes, loyHTML: loyHTML, advise: advise, learnLines: learnLines, autoTick: autoTick, autoDue: autoDue, computeTrend: computeTrend, trendSummary: trendSummary, trendXlsxBytes: trendXlsxBytes, impactStats: impactStats, impactAll: impactAll, impVerdict: impVerdict, computeImpact: computeImpact, impXlsxBytes: impXlsxBytes, impHTML: impHTML, IMP_TXT: IMP_TXT, missRows: missRows, missXlsxBytes: missXlsxBytes, missHTML: missHTML, conv: conv, convXlsxBytes: convXlsxBytes, convHTML: convHTML, RATE: RATE, gate: gate, doneCount: doneCount, apprCount: apprCount, todoTrips: todoTrips, buildPayload: buildPayload, findExisting: findExisting, skipReason: skipReason, withBackoff: withBackoff, WORKERS: WORKERS, existingMarked: existingMarked, skipInfo: skipInfo, createAll: createAll, findPending: findPending, approveAll: approveAll, TX_TYPE: TX_TYPE, status: status, chip: chip, matches: matches, pick: pick, xlsxBytes: xlsxBytes, reportHTML: reportHTML, dueRows: dueRows, dueTotal: dueTotal, init: init, open: open, windowOf: windowOf, qualify: qualify, summarize: summarize, summaryText: summaryText, computeResults: computeResults, prepare: prepare, _setEnv: init };
 })(typeof self !== 'undefined' ? self : window);
