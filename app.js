@@ -305,7 +305,8 @@
 
   // ---------- navigation ----------
   function showView(v) {
-    ['contest', 'map', 'places', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
+    ['contest', 'map', 'places', 'notify', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
+    if (v === 'notify' && window.PKN) PKN.show();
     [].forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.dataset.v === v); });
     if (v === 'map') { ensureMap(); setTimeout(function () { map.invalidateSize(); }, 50); if (!mapLoaded) { mapLoaded = true; initZones().then(function () { refreshMap(true); schedule(); }); } }
     if (v === 'contest') setTimeout(function () { ensureMini(); if (mini) { mini.invalidateSize(); updateMini(); } }, 60);
@@ -831,7 +832,7 @@
   var SYNC_CFG = 'pk_sync_cfg_v1', SYNC_ST = 'pk_sync_status_v1', syncTimer = null;
   var syncer = PKSync.create({
     getCfg: async function () {   // devices sync through the team script (a Sheet): its settings win, the old standalone script is a fallback
-      var t = LS.get(TEAM_CFG, null); if (t && t.url && t.key) return { url: t.url, key: t.key, ns: PKSync.nsName(t.ns || state.prefix) };
+      var t = LS.get(TEAM_CFG, null); if (t && t.url && t.key) { if (!String(t.ns || state.prefix || '').trim()) return null; return { url: t.url, key: t.key, ns: PKSync.nsName(t.ns || state.prefix) }; }
       return LS.get(SYNC_CFG, null);
     },
     getLocal: async function () { return state; },
@@ -904,6 +905,7 @@
   } catch (e) {}
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
+  PKN.init({ root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
   PKR.init({ busy: function () { return busy; }, zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
