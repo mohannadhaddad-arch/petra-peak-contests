@@ -54,7 +54,7 @@
     return t;
   }
 
-  var TX_TYPE = 'Driver Bonus';
+  var TX_TYPE = 'compensation-Logistic';
   // requests per minute sent to the dashboard (scan = trips lookups, comp = create/check, appr = approve/list)
   // chk = read-only lookups (existing compensations / pending list). comp & appr are the real writes, kept slower on purpose.
   var RATE = { scan: 600, chk: 300, comp: 90, appr: 90, lic: 120, imp: 180, cnt: 300 };
