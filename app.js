@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var API = 'https://admin-api.riden.app';
-  var KEYS = { state: 'pk_state_v1', settings: 'pk_settings_v1', token: 'pk_token_v1', refresh: 'pk_refresh_v1', email: 'pk_email_v1', seen: 'pk_seen_v1' };
+  var KEYS = { state: 'pk_state_v1', settings: 'pk_settings_v1', token: 'pk_token_v1', refresh: 'pk_refresh_v1', client: 'pk_client_v1', email: 'pk_email_v1', seen: 'pk_seen_v1' };
   var QUICK = { '15 min': 15, '30 min': 30, '45 min': 45, '1 hour': 60, '2 hours': 120, '4 hours': 240, 'Never': null };
   var FOLDER_HINT = 'مجلد «مسابقات الذروه»';
   var STEPS = [
@@ -85,6 +85,9 @@
     if (m) {
       var t = decodeURIComponent(m[1]);
       if (jwtExp(t) > Date.now()) LS.set(KEYS.token, t);
+      // the bookmarklet also hands over the refresh token (and the Cognito client it belongs to) so this page renews the session itself
+      var mr = location.hash.match(/[#&]r=([^&]+)/), mc = location.hash.match(/[#&]c=([^&]+)/);
+      if (mr && mc && /^[A-Za-z0-9]{10,40}$/.test(decodeURIComponent(mc[1]))) { LS.set(KEYS.refresh, decodeURIComponent(mr[1])); LS.set(KEYS.client, decodeURIComponent(mc[1])); }
       try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
     }
   })();
@@ -97,18 +100,19 @@
     if (!res.ok) { var e = new Error(j.message || ('HTTP ' + res.status)); e.type = j.__type || ''; throw e; }
     return j;
   }
+  function clientId() { return LS.get(KEYS.client, null) || COGNITO_CLIENT; }
   async function signIn(email, pass) {
     var j = await cognito('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', ClientId: COGNITO_CLIENT, AuthParameters: { USERNAME: email, PASSWORD: pass } });
     if (j.ChallengeName) throw new Error('الحساب يحتاج خطوة إضافية (' + j.ChallengeName + ') غير مدعومة هنا. استعمل الطريقة البديلة.');
-    var r = j.AuthenticationResult; LS.set(KEYS.token, r.IdToken); LS.set(KEYS.refresh, r.RefreshToken || null); LS.set(KEYS.email, email); renderSession();
+    var r = j.AuthenticationResult; LS.set(KEYS.client, null); LS.set(KEYS.token, r.IdToken); LS.set(KEYS.refresh, r.RefreshToken || null); LS.set(KEYS.email, email); renderSession();
   }
   async function refreshSession() {
     var rt = LS.get(KEYS.refresh, null); if (!rt) return false;
-    try { var j = await cognito('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', ClientId: COGNITO_CLIENT, AuthParameters: { REFRESH_TOKEN: rt } }); LS.set(KEYS.token, j.AuthenticationResult.IdToken); renderSession(); return true; }
+    try { var j = await cognito('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', ClientId: clientId(), AuthParameters: { REFRESH_TOKEN: rt } }); LS.set(KEYS.token, j.AuthenticationResult.IdToken); renderSession(); return true; }
     catch (e) { if (/NotAuthorized/i.test(e.type || '') || /refresh token/i.test(e.message || '')) { LS.set(KEYS.refresh, null); renderSession(); } return false; }
   }
   async function ensureToken() { var t = token(); if (t && jwtExp(t) > Date.now() + 120000) return t; if (await refreshSession()) return token(); return t; }
-  function signOut() { LS.set(KEYS.token, null); LS.set(KEYS.refresh, null); renderSession(); }
+  function signOut() { LS.set(KEYS.token, null); LS.set(KEYS.refresh, null); LS.set(KEYS.client, null); renderSession(); }
   function renderSession() {
     var b = $('sess'), t = token(), hasRefresh = !!LS.get(KEYS.refresh, null);
     if (t) { var mins = Math.max(0, Math.round((jwtExp(t) - Date.now()) / 60000)); b.textContent = hasRefresh ? 'متصل ✓' : 'الجلسة ' + mins + ' د'; b.className = 'sess ok'; }
@@ -118,7 +122,7 @@
   setInterval(function () { renderSession(); if (LS.get(KEYS.refresh, null)) ensureToken(); }, 60000);
   var bookmarklet = function () {
     var host = location.origin + location.pathname;
-    var code = "(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}location.href='" + host + "#t='+encodeURIComponent(t)}catch(e){alert(e)}})()";
+    var code = "(function(){try{var p='CognitoIdentityServiceProvider.';var ck=Object.keys(localStorage).find(function(k){return k.indexOf(p)===0&&k.slice(-13)==='.LastAuthUser'});if(!ck){alert('سجّل الدخول في لوحة الإدارة أولاً');return}var b=ck.slice(0,-13),u=localStorage.getItem(ck),t=localStorage.getItem(b+'.'+u+'.idToken');if(!t){alert('لا توجد جلسة');return}var r=localStorage.getItem(b+'.'+u+'.refreshToken')||'',c=b.slice(p.length);location.href='" + host + "#t='+encodeURIComponent(t)+(r?'&r='+encodeURIComponent(r)+'&c='+encodeURIComponent(c):'')}catch(e){alert(e)}})()";
     // percent-encoded so the address has no spaces (some browsers refuse spaces in a bookmark address)
     return 'javascript:' + encodeURIComponent(code).replace(/%21/g, '!').replace(/%7E/g, '~').replace(/%2A/g, '*').replace(/%27/g, "'").replace(/%28/g, '(').replace(/%29/g, ')');
   };
