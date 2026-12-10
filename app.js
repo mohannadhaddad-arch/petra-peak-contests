@@ -909,7 +909,7 @@
   } catch (e) {}
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKN.init({ root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
+  PKN.init({ root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, last: function () { return Api.last(); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
   PKR.init({ busy: function () { return busy; }, zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }

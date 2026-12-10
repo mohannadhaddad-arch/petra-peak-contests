@@ -111,7 +111,7 @@
       '<div id="ntIss" class="ntIss"></div>' +
       '<div class="actions"><button class="btn" id="ntFix" type="button">تصحيح تلقائي</button><button class="btn" id="ntEst" type="button">فحص عدد الكباتن</button><button class="btn cta" id="ntSend" type="button" disabled>إرسال الإشعار…</button></div>' +
       '<div id="ntOut" class="hint block"></div></div>' +
-      '<div class="card"><h2>آخر الإشعارات المرسلة من هنا</h2><div id="ntLog" class="ntLog"></div></div>' +
+      '<div class="card"><h2>آخر الإشعارات المرسلة من هنا</h2><div class="actions"><button class="btn small" id="ntAllX" type="button">تقرير Excel لكل الإشعارات</button></div><div id="ntLog" class="ntLog"></div></div>' +
       '<div id="ntModal" class="modal" hidden style="z-index:2100"><div class="dlg" role="dialog" aria-modal="true"><div class="dhead">تأكيد إرسال إشعار</div><div class="dbody">' +
       '<div class="hint block">اقرأ النص حرفاً حرفاً كما سيصل للكباتن:</div><div class="ntPrev"><small>العنوان</small><span id="ntPT"></span></div><div class="ntPrev"><small>النص</small><span id="ntPB"></span></div>' +
       '<div id="ntSum" class="summary"></div><div id="ntCnt" class="count">جارٍ حساب عدد الكباتن…</div><div id="ntWarn" class="warn"></div>' +
@@ -128,7 +128,8 @@
     $('ntOk').addEventListener('change', syncYes); $('ntDup').addEventListener('change', syncYes);
     $('ntNo').addEventListener('click', function () { if (!busy) $('ntModal').hidden = true; });
     $('ntYes').addEventListener('click', doSend);
-    $('ntLog').addEventListener('click', function (e) { var b = e.target.closest('button[data-i]'); if (!b) return; var x = logList()[+b.dataset.i]; if (x) { $('ntTitle').value = x.title; $('ntBody').value = x.body; refresh(); env.toast('تم تحميل النص'); } });
+    $('ntAllX').addEventListener('click', function () { exportX(null); });
+    $('ntLog').addEventListener('click', function (e) { var xb = e.target.closest('button[data-x]'); if (xb) { exportX(+xb.dataset.x); return; } var b = e.target.closest('button[data-i]'); if (!b) return; var x = logList()[+b.dataset.i]; if (x) { $('ntTitle').value = x.title; $('ntBody').value = x.body; refresh(); env.toast('تم تحميل النص'); } });
     var pl = (env.places && env.places()) || [];
     $('ntChips').innerHTML = pl.filter(function (p) { return p.lat != null && p.lng != null; }).map(function (p, i) { return '<button type="button" data-i="' + i + '">' + esc(p.name) + '</button>'; }).join('');
     $('ntChips').addEventListener('click', function (e) { var b = e.target.closest('button[data-i]'); if (!b) return; var p = pl.filter(function (q) { return q.lat != null && q.lng != null; })[+b.dataset.i]; if (p) { setPt(+p.lat, +p.lng, true); } });
@@ -242,18 +243,65 @@
       msg.textContent = 'جارٍ إرسال الإشعار…';
       var payload = payloadFor({ lat: pt.lat, lng: pt.lng, radius: radius(), group: { id: gp.id, name: gp.name }, statuses: statuses(), title: title, body: body, stay: STAY[$('ntStay').value] });
       await env.send(payload);
-      var l = logList(); l.unshift({ ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null }); ls(LOGK, l.slice(0, 30)); renderLog();
+      var l = logList(), ent = { id: 'n' + Date.now().toString(36), ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null, bs: dlg.est ? dlg.est.byStatus || null : null, st: statuses(), stay: $('ntStay').value }; l.unshift(ent); ls(LOGK, l.slice(0, 100)); renderLog(); watchSheet(ent.id, ent.ts);
       msg.className = 'dmsg ok'; msg.textContent = 'تم إرسال الإشعار.'; $('ntYes').textContent = 'تم'; $('ntNo').textContent = 'إغلاق'; $('ntOk').disabled = true;
     } catch (e) {
       msg.className = 'dmsg err'; msg.textContent = 'فشل الإرسال: ' + env.errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.'; $('ntYes').textContent = 'نعم، أرسل الإشعار';
     } finally { busy = false; $('ntNo').disabled = false; $('ntOk').disabled = false; refresh(); }
   }
+  // ---------- Excel report per notification (and for all of them) ----------
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function fmt(ts) { if (!ts) return ''; var d = new Date(ts); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); }
+  function stName(st) { st = st || []; return st.length > 1 ? 'Available + Unavailable' : st[0] === 'AVAILABLE' ? 'Available فقط' : st[0] === 'UNAVAILABLE' ? 'Unavailable فقط' : ''; }
+  function bsText(o) { return Object.keys(o || {}).map(function (k) { return k.toLowerCase() + '=' + o[k]; }).join(' · '); }
+  function fresh(x) { return x.sheet && x.sheet.downloadUrl && Date.now() - (x.sheet.at || x.ts) < 55 * 60000; }
+  function mapLink(x) { return x.lat != null ? 'https://www.google.com/maps?q=' + (+x.lat).toFixed(5) + ',' + (+x.lng).toFixed(5) : ''; }
+  // one sheet row per notification
+  function reportRows(list) {
+    var H = function (t) { return { v: t, s: 1 }; };
+    var rows = [[H('وقت الإرسال'), H('العنوان'), H('النص'), H('القروب'), H('العنوان (Address)'), H('نصف القطر (كم)'), H('الكباتن المستهدفون'), H('مدة البقاء'), H('العدد المتوقع'), H('توزيع الحالات'), H('كباتن الشيت'), H('أُضيفوا للقروب'), H('أُشعروا'), H('بلا رقم'), H('الموقع (خريطة)'), H('شيت الكباتن (رابط صالح ساعة)')]];
+    list.forEach(function (x) {
+      var s = x.sheet || {};
+      rows.push([fmt(x.ts), x.title || '', x.body || '', GROUP, ADDRESS, x.radius == null ? '' : +x.radius, stName(x.st), x.stay || '', x.total == null ? '' : x.total, bsText(x.bs), s.totalDrivers == null ? '' : +s.totalDrivers, s.addedToGroup == null ? '' : +s.addedToGroup, s.notified == null ? '' : +s.notified, s.unresolved == null ? '' : +s.unresolved, mapLink(x), fresh(x) ? s.downloadUrl : '']);
+    });
+    return rows;
+  }
+  function exportX(i) {
+    var R = g.PKR; if (!R || !R.packXlsx) { env.toast('وحدة التقارير غير جاهزة بعد'); return; }
+    var l = logList(), one = i != null ? l[i] : null; if (i != null && !one) return; if (i == null && !l.length) { env.toast('لا إشعارات بعد'); return; }
+    var H = function (t) { return { v: t, s: 1 }; }, sheets;
+    if (one) {
+      var s = one.sheet || {};
+      var kv = [[H('البند'), H('القيمة')], ['وقت الإرسال', fmt(one.ts)], ['العنوان', one.title || ''], ['النص', one.body || ''], ['القروب', GROUP], ['العنوان (Address)', ADDRESS], ['النقطة', one.lat == null ? '' : (+one.lat).toFixed(5) + ', ' + (+one.lng).toFixed(5)], ['الموقع على الخريطة', mapLink(one)], ['نصف القطر (كم)', one.radius == null ? '' : +one.radius], ['الكباتن المستهدفون', stName(one.st)], ['مدة البقاء في القروب', one.stay || ''],
+        ['العدد المتوقع قبل الإرسال', one.total == null ? '' : one.total], ['توزيع الحالات المتوقع', bsText(one.bs)],
+        ['كباتن الشيت (فعلياً)', s.totalDrivers == null ? 'لم يصل الشيت بعد' : +s.totalDrivers], ['أُضيفوا للقروب', s.addedToGroup == null ? '' : +s.addedToGroup], ['أُشعروا', s.notified == null ? '' : +s.notified], ['بلا رقم', s.unresolved == null ? '' : +s.unresolved], ['وقت إعداد الشيت', fmt(s.generatedAt)],
+        ['شيت الكباتن (رابط صالح ساعة من الإرسال)', fresh(one) ? s.downloadUrl : 'انتهت صلاحية الرابط: نزّله من لوحة الإدارة (Last campaign sheet)']];
+      sheets = [{ name: 'الإشعار', rows: kv, widths: [36, 90] }];
+    } else sheets = [{ name: 'الإشعارات', rows: reportRows(l), widths: [17, 28, 50, 14, 14, 12, 22, 12, 12, 26, 12, 12, 12, 10, 40, 40] }];
+    var d = new Date(one ? one.ts : Date.now());
+    R.downloadBytes(R.packXlsx(sheets), (one ? 'Notification_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) : 'Notifications_' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())) + '.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }
+  // after a send: pick up the admin's "last campaign" numbers + sheet link for this notification (same polling as contests)
+  function watchSheet(id, sentTs) {
+    if (!env.last) return; var tries = 0;
+    (function tick() {
+      tries++;
+      env.last().then(function (L) {
+        if (L && L.generatedAt && new Date(L.generatedAt).getTime() >= sentTs - 60000) {
+          var l = logList(), x = l.filter(function (y) { return y.id === id; })[0];
+          if (x) { x.sheet = { totalDrivers: L.totalDrivers, addedToGroup: L.addedToGroup, notified: L.notified, unresolved: L.unresolved, generatedAt: L.generatedAt, downloadUrl: L.downloadUrl || null, at: Date.now() }; ls(LOGK, l); renderLog(); }
+          if (L.downloadUrl) return;
+        }
+        if (tries < 12) setTimeout(tick, 10000);
+      }).catch(function () { if (tries < 12) setTimeout(tick, 15000); });
+    })();
+  }
   function renderLog() {
-    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span> <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
+    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span> <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button> <button class="btn small" type="button" data-x="' + i + '">تقرير Excel</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
   }
 
-  // env: { root, toast, errMsg, findGroup(name), estimate(p), send(payload), search?(q), geocode?(placeId), places?() }
+  // env: { root, toast, errMsg, findGroup(name), estimate(p), send(payload), last?(), search?(q), geocode?(placeId), places?() }
   function init(e) { env = e; root = e.root; build(); }
   function show() { ensureMap(); if (map) setTimeout(function () { map.invalidateSize(); if (pt) draw(false); }, 60); }
-  g.PKN = { init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS };
+  g.PKN = { init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS, reportRows: reportRows };
 })(typeof self !== 'undefined' ? self : window);
