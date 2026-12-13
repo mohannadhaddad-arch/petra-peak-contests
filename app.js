@@ -164,6 +164,7 @@
   var Api = {
     zones: async function () { var j = await call('GET', '/zones'), d = j && j.data; var a = Array.isArray(d) ? d : (d && (d.zones || d.data || d.items)) || [];
       return a.filter(function (z) { return z && z.country && z.city; }).map(function (z) { return { id: z.country + '::' + z.city, name: z.name || z.city, city: z.city }; }); },
+    areas: async function (zid) { var j = await call('GET', '/zones'); return window.PKA ? PKA.parse(j, zid) : []; },
     hexagons: async function (zid) { var j = await call('GET', '/zones/' + zid + '/hexagons/demand'); return ((j && j.data && j.data.hexagons) || []).filter(function (h) { return h && h.boundary && h.boundary.coordinates && h.boundary.coordinates[0]; }); },
     findGroup: async function (name) { var j = await call('GET', '/groups', { params: { name: name, target: 'drivers', perPage: 20 } }); var a = (j && j.data && j.data.data) || []; return a.filter(function (x) { return x && x.name === name; })[0] || null; },
     ensureGroup: async function (name) {
@@ -312,7 +313,7 @@
     ['contest', 'map', 'places', 'notify', 'log'].forEach(function (n) { $('v-' + n).hidden = n !== v; });
     if (v === 'notify' && window.PKN) PKN.show();
     [].forEach.call(document.querySelectorAll('#nav button'), function (b) { b.classList.toggle('on', b.dataset.v === v); });
-    if (v === 'map') { ensureMap(); setTimeout(function () { map.invalidateSize(); }, 50); if (!mapLoaded) { mapLoaded = true; initZones().then(function () { refreshMap(true); schedule(); }); } }
+    if (v === 'map') { ensureMap(); setTimeout(function () { map.invalidateSize(); }, 50); if (!mapLoaded) { mapLoaded = true; initZones().then(function () { refreshMap(true); schedule(); loadAreas(); }); } }
     if (v === 'contest') setTimeout(function () { ensureMini(); if (mini) { mini.invalidateSize(); updateMini(); } }, 60);
     window.scrollTo(0, 0);
   }
@@ -595,6 +596,7 @@
     L.tileLayer(esri + 'World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', Object.assign({ pane: 'labels' }, topt)).addTo(map);
     var errs = 0; base.on('tileerror', function () { errs++; if (errs === 6) toast('تعذّر تحميل خريطة الأساس، الخلايا ما زالت تعمل.'); });
     polyLayer = L.layerGroup().addTo(map); markerLayer = L.layerGroup().addTo(map); drawMarkers();
+    map.createPane('areas').style.zIndex = 430; areaLayer = L.layerGroup().addTo(map);
     map.createPane('schools').style.zIndex = 620; schoolLayer = L.layerGroup();
     map.createPane('schoolLbl').style.zIndex = 615; map.getPane('schoolLbl').style.pointerEvents = 'none';
     map.on('zoomend moveend', function () { drawSchoolLabels(); });
@@ -661,7 +663,7 @@
     var near = nearestPlace(c, 2.5);
     return { c: c, pk: pk, near: near, name: near ? near.place.name : (nameCache[nkey(pk)] || '') };
   }
-  var hist = LS.get('pk_hist_v1', { cells: {} }), recur = LS.get('pk_recur_v1', { cells: {} }), multiOn = false, multiSel = {}, pickedAmt = null;
+  var hist = LS.get('pk_hist_v1', { cells: {} }), recur = LS.get('pk_recur_v1', { cells: {} }), multiOn = false, multiSel = {}, pickedAmt = null, areaName = null, areaList = [], areaLayer = null;
   function ptsOf(id) { return (hist && hist.cells && hist.cells[id]) || []; }
   function renderHex() {
     if (multiOn) { renderMulti(); return; }
@@ -682,7 +684,7 @@
     $('hexName').textContent = list.length + ' خلايا محددة'; $('hexId').textContent = ''; $('hexRows').innerHTML = ''; $('hexSpark').innerHTML = '';
     if (!cb) { $('hexInsight').innerHTML = '<div class="hint">حدّد خلايا متجاورة.</div>'; return; }
     var near = nearestPlace(cb.center, 2.5), nm = near ? near.place.name : (nameCache[nkey(cb.center)] || '');
-    $('hexName').textContent = (nm ? nm + ' · ' : '') + list.length + ' خلايا';
+    $('hexName').textContent = (areaName || nm ? (areaName || nm) + ' · ' : '') + list.length + ' خلايا';
     $('hexInsight').innerHTML = PKI.insightHTML(cb, { radius: cb.radius, cellsLabel: 'الخلايا المحددة', amt: PKI.amountHint(state.contests, nm), title: 'نصف القطر المقترح ' + cb.radius + ' كم' });
     if (!near && nameCache[nkey(cb.center)] === undefined) {
       var key = nkey(cb.center); nameCache[key] = '';
@@ -705,7 +707,7 @@
   $('hexPrep').addEventListener('click', function () {
     if (multiOn) {
       var list = selectedList(); if (!list.length) return; var cb = PKI.combine(list), near = nearestPlace(cb.center, 2.5);
-      fillFromMap(near ? near.place.name : (nameCache[nkey(cb.center)] || ''), cb.center.lat, cb.center.lng, cb.score, cb.radius); return;
+      fillFromMap(areaName || (near ? near.place.name : (nameCache[nkey(cb.center)] || '')), cb.center.lat, cb.center.lng, cb.score, cb.radius); return;
     }
     if (!selectedHex) return; var i = hexInfo(selectedHex);
     fillFromMap(i.near ? i.near.place.name : (nameCache[nkey(i.pk)] || ''), i.c.lat, i.c.lng, Number(selectedHex.score) || 0, 2);
@@ -714,12 +716,33 @@
     var b = e.target.closest('button[data-amt]'); if (!b) return; pickedAmt = { amount: b.dataset.amt, unit: b.dataset.unit }; toast('سيُستعمل المبلغ ' + b.dataset.amt + ' ' + b.dataset.unit);
   });
   $('schChk').checked = !!settings.schools; $('schChk').addEventListener('change', function () { settings.schools = this.checked; saveSettings(); drawSchools(); if (this.checked) toast('المدارس: ' + ((window.PKS && PKS.SCHOOLS) || []).length + ' (من OpenStreetMap وقد تكون ناقصة)'); });
-  $('multiChk').addEventListener('change', function () { multiOn = this.checked; multiSel = {}; selectedHex = null; selectedHexId = null; drawHex(lastHex); renderMultiBar(); });
+  $('multiChk').addEventListener('change', function () { multiOn = this.checked; multiSel = {}; areaName = null; $('areaSel').value = ''; selectedHex = null; selectedHexId = null; drawHex(lastHex); renderMultiBar(); });
   $('multiBar').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     if (b.dataset.m === 'clear') { multiSel = {}; drawHex(lastHex); renderMultiBar(); }
     if (b.dataset.m === 'go') { renderMulti(); $('hexModal').hidden = false; }
   });
+  // ---- select a whole area by its boundary (in addition to radius / manual cells) ----
+  function selectArea(a) {
+    if (!a) return;
+    var cells = PKA.cellsIn(lastHex, a);
+    if (!cells.length) { toast('ما في خلايا حرارة لهذه المنطقة الآن'); return; }
+    multiOn = true; $('multiChk').checked = true; multiSel = {}; cells.forEach(function (h) { multiSel[h.hexagonId] = true; }); areaName = a.name; selectedHex = null; selectedHexId = null; $('areaSel').value = a.id;
+    drawHex(lastHex); renderMultiBar(); renderMulti(); $('hexModal').hidden = false; try { map.fitBounds(a.ring, { padding: [20, 20] }); } catch (e) {}
+  }
+  function drawAreas() {
+    if (!areaLayer) return; areaLayer.clearLayers(); if (!$('areaChk').checked) return;
+    areaList.forEach(function (a) {
+      L.polygon(a.ring, { pane: 'areas', color: '#D93025', weight: 2, dashArray: '2 6', lineCap: 'round', fill: false }).addTo(areaLayer).bindTooltip(a.name, { sticky: true }).on('click', function () { selectArea(a); });
+    });
+  }
+  async function loadAreas() {
+    if (!settings.zone || !window.PKA) return;
+    try { areaList = await Api.areas(settings.zone); } catch (e) { areaList = []; }
+    var sel = $('areaSel'), cur = sel.value; sel.innerHTML = '<option value="">' + (areaList.length ? '— تحديد منطقة كاملة بحدودها —' : '— لا توجد حدود —') + '</option>' + areaList.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join(''); sel.value = cur; drawAreas();
+  }
+  $('areaSel').addEventListener('change', function () { var id = this.value; selectArea(areaList.filter(function (a) { return a.id === id; })[0]); });
+  $('areaChk').addEventListener('change', drawAreas);
   // recurring morning peaks (recorded while the map page is open)
   function renderRec() {
     var list = PKI.recurring(recur, state.places, Date.now(), {}); $('recCard').hidden = !list.length; var box = $('recList'); box.innerHTML = '';
@@ -823,7 +846,7 @@
   }
   function schedule() { clearInterval(timer); timer = setInterval(function () { if (!document.hidden && !$('v-map').hidden) refreshMap(false); }, Math.max(60, Number(settings.intervalSec) || 60) * 1000); }
   $('refresh').addEventListener('click', function () { refreshMap(true); });
-  $('zone').addEventListener('change', function () { settings.zone = this.value; saveSettings(); firstFit = true; refreshMap(true); });
+  $('zone').addEventListener('change', function () { settings.zone = this.value; saveSettings(); firstFit = true; areaName = null; loadAreas(); refreshMap(true); });
   $('minScore').addEventListener('change', function () { settings.minScore = +this.value; saveSettings(); if (lastHex.length) { drawHex(lastHex); var p = computePeaks(lastHex); renderPeaks(p); resolvePeakNames(p); known = {}; p.forEach(function (x) { known[x.id] = 1; }); } });
   $('sound').addEventListener('change', function () { settings.sound = this.checked; saveSettings(); if (this.checked) alertNew('اختبار'); });
   $('wake').addEventListener('change', async function () {
