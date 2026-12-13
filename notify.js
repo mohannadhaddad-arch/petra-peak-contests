@@ -133,7 +133,7 @@
     var pl = (env.places && env.places()) || [];
     $('ntChips').innerHTML = pl.filter(function (p) { return p.lat != null && p.lng != null; }).map(function (p, i) { return '<button type="button" data-i="' + i + '">' + esc(p.name) + '</button>'; }).join('');
     $('ntChips').addEventListener('click', function (e) { var b = e.target.closest('button[data-i]'); if (!b) return; var p = pl.filter(function (q) { return q.lat != null && q.lng != null; })[+b.dataset.i]; if (p) { setPt(+p.lat, +p.lng, true); } });
-    renderLog(); refresh();
+    renderLog(); refresh(); try { if (env.logChanged) env.logChanged(logList()); } catch (e) {}
   }
 
   // ---------- map ----------
@@ -243,13 +243,14 @@
       msg.textContent = 'جارٍ إرسال الإشعار…';
       var payload = payloadFor({ lat: pt.lat, lng: pt.lng, radius: radius(), group: { id: gp.id, name: gp.name }, statuses: statuses(), title: title, body: body, stay: STAY[$('ntStay').value] });
       await env.send(payload);
-      var l = logList(), ent = { id: 'n' + Date.now().toString(36), ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null, bs: dlg.est ? dlg.est.byStatus || null : null, st: statuses(), stay: $('ntStay').value }; l.unshift(ent); ls(LOGK, l.slice(0, 100)); renderLog(); watchSheet(ent.id, ent.ts);
+      var l = logList(), ent = { id: 'n' + Date.now().toString(36), ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null, bs: dlg.est ? dlg.est.byStatus || null : null, st: statuses(), stay: $('ntStay').value }; l.unshift(ent); saveLog(l.slice(0, 100)); renderLog(); watchSheet(ent.id, ent.ts);
       msg.className = 'dmsg ok'; msg.textContent = 'تم إرسال الإشعار.'; $('ntYes').textContent = 'تم'; $('ntNo').textContent = 'إغلاق'; $('ntOk').disabled = true;
     } catch (e) {
       msg.className = 'dmsg err'; msg.textContent = 'فشل الإرسال: ' + env.errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.'; $('ntYes').textContent = 'نعم، أرسل الإشعار';
     } finally { busy = false; $('ntNo').disabled = false; $('ntOk').disabled = false; refresh(); }
   }
   // ---------- Excel report per notification (and for all of them) ----------
+  function saveLog(l) { ls(LOGK, l); try { if (env.logChanged) env.logChanged(l); } catch (e) {} }   // the team dashboard reads the log through env.logChanged
   function p2(n) { return (n < 10 ? '0' : '') + n; }
   function fmt(ts) { if (!ts) return ''; var d = new Date(ts); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); }
   function stName(st) { st = st || []; return st.length > 1 ? 'Available + Unavailable' : st[0] === 'AVAILABLE' ? 'Available فقط' : st[0] === 'UNAVAILABLE' ? 'Unavailable فقط' : ''; }
@@ -289,7 +290,7 @@
       env.last().then(function (L) {
         if (L && L.generatedAt && new Date(L.generatedAt).getTime() >= sentTs - 60000) {
           var l = logList(), x = l.filter(function (y) { return y.id === id; })[0];
-          if (x) { x.sheet = { totalDrivers: L.totalDrivers, addedToGroup: L.addedToGroup, notified: L.notified, unresolved: L.unresolved, generatedAt: L.generatedAt, downloadUrl: L.downloadUrl || null, at: Date.now() }; ls(LOGK, l); renderLog(); }
+          if (x) { x.sheet = { totalDrivers: L.totalDrivers, addedToGroup: L.addedToGroup, notified: L.notified, unresolved: L.unresolved, generatedAt: L.generatedAt, downloadUrl: L.downloadUrl || null, at: Date.now() }; saveLog(l); renderLog(); }
           if (L.downloadUrl) return;
         }
         if (tries < 12) setTimeout(tick, 10000);

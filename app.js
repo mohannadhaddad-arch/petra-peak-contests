@@ -856,6 +856,10 @@
     getContests: async function () { return state.contests; },
     getLast: async function () { return LS.get(TEAM_LAST, {}); },
     setLast: async function (m) { LS.set(TEAM_LAST, m); },
+    getNotifs: async function () { return LS.get('pk_notify_log', []); },
+    getOwner: async function () { return state.prefix || ''; },
+    getNLast: async function () { return LS.get('pk_team_nlast_v1', {}); },
+    setNLast: async function (m) { LS.set('pk_team_nlast_v1', m); },
     onStatus: function (s) { LS.set(TEAM_ST, s); renderTeamStatus(s); }
   });
   function renderTeamStatus(s) {
@@ -870,7 +874,7 @@
     if (!key) key = old.key || '';
     if (!/^https:\/\/script\.google\.com\//.test(url)) { toast('الرابط يجب أن يبدأ بـ https://script.google.com/'); return; }
     if (!key) { toast('اكتب كلمة سر الداشبورد'); return; }
-    LS.set(TEAM_CFG, { url: url, key: key, ns: PKSync.nsName($('teamNs').value.trim() || state.prefix) }); syncer.syncNow(); LS.set(TEAM_LAST, {}); $('teamKey').value = ''; $('teamStatus').textContent = 'جارٍ التجربة…'; teamer.syncNow(true);
+    LS.set(TEAM_CFG, { url: url, key: key, ns: PKSync.nsName($('teamNs').value.trim() || state.prefix) }); syncer.syncNow(); LS.set(TEAM_LAST, {}); LS.set('pk_team_nlast_v1', {}); $('teamKey').value = ''; $('teamStatus').textContent = 'جارٍ التجربة…'; teamer.syncNow(true);
   });
   $('teamNow').addEventListener('click', function () { $('teamStatus').textContent = 'جارٍ الإرسال…'; teamer.syncNow(true); });
   $('teamOpen').addEventListener('click', function () { var c = LS.get(TEAM_CFG, null), u = (c && c.url) || $('teamUrl').value.trim(); if (u) window.open(u, '_blank'); else toast('اكتب رابط الداشبورد أولاً'); });
@@ -909,7 +913,7 @@
   } catch (e) {}
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKN.init({ root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, last: function () { return Api.last(); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
+  PKN.init({ root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, logChanged: function () { setTimeout(function () { teamer.syncNow(); }, 800); }, last: function () { return Api.last(); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
   PKR.init({ busy: function () { return busy; }, zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }

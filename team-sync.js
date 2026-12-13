@@ -30,9 +30,17 @@
     });
     return out;
   }
+  var ST_NAME = { AVAILABLE: 'Available', UNAVAILABLE: 'Unavailable' };
+  // one row per notification-only send (log entry of notify.js); key owner|id
+  function notifRow(x, owner) {
+    var st = (x.st || []).map(function (s) { return ST_NAME[s] || s; }).join(' + ');
+    var s = x.sheet || {};
+    return { k: owner + '|' + (x.id || ('n' + Number(x.ts).toString(36))), o: owner, t: x.ts || null, ti: x.title || '', bo: x.body || '', rad: numOrNull(x.radius), st: st, sy: x.stay || '', tot: numOrNull(x.total),
+      td: numOrNull(s.totalDrivers), ad: numOrNull(s.addedToGroup), nt: numOrNull(s.notified), un: numOrNull(s.unresolved), lat: numOrNull(x.lat), lng: numOrNull(x.lng) };
+  }
   function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); }
 
-  // o: { getCfg(), getContests(), getLast(), setLast(map), onStatus(s) }  ->  { syncNow(force) }
+  // o: { getCfg(), getContests(), getLast(), setLast(map), onStatus(s), [getNotifs(), getOwner(), getNLast(), setNLast(map)] }  ->  { syncNow(force) }
   function create(o) {
     var busy = false;
     async function syncNow(force) {
@@ -55,8 +63,23 @@
           batch.forEach(function (r) { last[r.k] = hs[r.k]; });
           await o.setLast(last);
         }
+        // notification-only sends (optional): same idea, second sheet
+        var pushedN = 0;
+        if (o.getNotifs) {
+          var list = (await o.getNotifs()) || [], owner = String((o.getOwner && (await o.getOwner())) || '').trim(), nl = (await o.getNLast()) || {}, nrows = [], nh = {};
+          if (owner) {
+            list.forEach(function (x) { if (!x || !x.ts) return; var r = notifRow(x, owner), h = hash(JSON.stringify(r)); nh[r.k] = h; if (force || nl[r.k] !== h) { r.up = now; nrows.push(r); } });
+            for (var j = 0; j < nrows.length; j += 40) {
+              var nb = nrows.slice(j, j + 40);
+              var nres = await fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: cfg.key, action: 'upsertN', rows: nb }) });
+              var nj = await nres.json();
+              if (!nj || !nj.ok) throw new Error(nj && nj.error === 'forbidden' ? 'كلمة السر غير صحيحة' : ((nj && nj.error) || 'رد غير متوقع (الإشعارات)'));
+              nb.forEach(function (r) { nl[r.k] = nh[r.k]; }); await o.setNLast(nl); pushedN += nb.length;
+            }
+          }
+        }
         if (!rows.length && force) { /* nothing to send */ }
-        o.onStatus({ state: 'ok', ts: Date.now(), pushed: rows.length, total: total });
+        o.onStatus({ state: 'ok', ts: Date.now(), pushed: rows.length, total: total, pushedN: pushedN });
       } catch (e) {
         o.onStatus({ state: 'error', ts: Date.now(), msg: String((e && e.message) || e) });
       } finally { busy = false; }
@@ -64,5 +87,5 @@
     return { syncNow: syncNow };
   }
 
-  g.PKTeam = { newRet: newRet, rowOf: rowOf, ownerOf: ownerOf, hash: hash, create: create };
+  g.PKTeam = { notifRow: notifRow, newRet: newRet, rowOf: rowOf, ownerOf: ownerOf, hash: hash, create: create };
 })(typeof self !== 'undefined' ? self : window);
