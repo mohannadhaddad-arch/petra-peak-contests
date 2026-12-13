@@ -114,7 +114,7 @@
       '<div class="card"><h2>آخر الإشعارات المرسلة من هنا</h2><div class="actions"><button class="btn small" id="ntAllX" type="button">تقرير Excel لكل الإشعارات</button></div><div id="ntLog" class="ntLog"></div></div>' +
       '<div id="ntModal" class="modal" hidden style="z-index:2100"><div class="dlg" role="dialog" aria-modal="true"><div class="dhead">تأكيد إرسال إشعار</div><div class="dbody">' +
       '<div class="hint block">اقرأ النص حرفاً حرفاً كما سيصل للكباتن:</div><div class="ntPrev"><small>العنوان</small><span id="ntPT"></span></div><div class="ntPrev"><small>النص</small><span id="ntPB"></span></div>' +
-      '<div id="ntSum" class="summary"></div><div id="ntCnt" class="count">جارٍ حساب عدد الكباتن…</div><div id="ntWarn" class="warn"></div>' +
+      '<div id="ntSum" class="summary"></div><div id="ntPvMap" class="minimap"></div><div id="ntPvInfo" class="hint"></div><div id="ntCnt" class="count">جارٍ حساب عدد الكباتن…</div><div id="ntWarn" class="warn"></div>' +
       '<label class="chk" style="display:flex;gap:6px;align-items:flex-start;font-weight:700;margin:6px 0"><input type="checkbox" id="ntOk" style="width:auto;margin-top:3px"> راجعت العنوان والنص وهما خاليان من الأخطاء الإملائية</label>' +
       '<label id="ntDupW" class="chk" hidden style="display:flex;gap:6px;align-items:flex-start;font-weight:700;margin:6px 0;color:#C70010"><input type="checkbox" id="ntDup" style="width:auto;margin-top:3px"><span id="ntDupT"></span></label>' +
       '<div id="ntMsg" class="dmsg"></div></div><div class="dfoot"><button class="btn cta" id="ntYes" disabled>نعم، أرسل الإشعار</button><button class="btn" id="ntNo">إلغاء</button></div></div></div>';
@@ -215,6 +215,15 @@
     try { var r = await est(); $('ntOut').textContent = 'عدد الكباتن المتوقع: ' + r.total + bs(r.byStatus); } catch (e) { $('ntOut').textContent = 'تعذّر العدّ: ' + env.errMsg(e); }
   }
   function dupOf(title, body) { var now = Date.now(); return logList().filter(function (x) { return now - x.ts < 3600000 && x.title === title && x.body === body; })[0]; }
+  // map preview of what this notification will reach (circle + heat cells + neighbourhoods); the circle shows at once, the rest fills in when loaded
+  function showPrev(d) {
+    try {
+      var el = $('ntPvMap'), p = { lat: pt.lat, lng: pt.lng, km: radius(), hexes: [], areas: [] };
+      var res = window.PKV && PKV.render(el, p); $('ntPvInfo').textContent = res ? PKV.info(res) : '';
+      if (!window.PKV || !env.previewData) return;
+      env.previewData().then(function (x) { if (dlg !== d || $('ntModal').hidden) return; var r2 = PKV.render(el, { lat: p.lat, lng: p.lng, km: p.km, hexes: x.hexes, areas: x.areas }); $('ntPvInfo').textContent = r2 ? PKV.info(r2) : ''; }).catch(function () {});
+    } catch (e) { /* preview is optional */ }
+  }
   async function openConfirm() {
     if (busy || $('ntSend').disabled) return;
     var title = clean($('ntTitle').value), body = clean($('ntBody').value);
@@ -223,7 +232,7 @@
     $('ntOk').checked = false; $('ntDup').checked = false; var d = dupOf(title, body);
     $('ntDupW').hidden = !d; if (d) $('ntDupT').textContent = 'هذا النص نفسه أُرسل قبل ' + Math.max(1, Math.round((Date.now() - d.ts) / 60000)) + ' دقيقة. أرسله مرة ثانية رغم ذلك';
     $('ntCnt').textContent = 'جارٍ حساب عدد الكباتن…'; $('ntWarn').textContent = ''; $('ntMsg').textContent = ''; $('ntMsg').className = 'dmsg';
-    $('ntYes').disabled = true; $('ntYes').textContent = 'نعم، أرسل الإشعار'; $('ntNo').disabled = false; $('ntNo').textContent = 'إلغاء'; $('ntModal').hidden = false; dlg = { est: null, ready: false, title: title, body: body };
+    $('ntYes').disabled = true; $('ntYes').textContent = 'نعم، أرسل الإشعار'; $('ntNo').disabled = false; $('ntNo').textContent = 'إلغاء'; $('ntModal').hidden = false; dlg = { est: null, ready: false, title: title, body: body }; showPrev(dlg);
     try {
       var r = await est(); dlg.est = r; $('ntCnt').textContent = 'سيصل الإشعار إلى ' + r.total + ' كابتن تقريباً' + bs(r.byStatus);
       if (r.total > 2000) $('ntWarn').textContent = 'العدد كبير (' + r.total + '). تأكد أن هذا هو المقصود.';
