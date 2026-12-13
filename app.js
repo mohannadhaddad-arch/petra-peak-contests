@@ -476,7 +476,7 @@
     $('dlgGuard').hidden = !dlg.guard.length; $('dlgGuard').textContent = dlg.guard.join('\n'); $('dlgOverWrap').hidden = !dlg.guard.length; $('dlgOver').checked = false;
     $('dlgSummary').innerHTML = summaryHTML(c); $('dlgCount').textContent = 'جارٍ حساب عدد الكباتن…';
     $('dlgWarn').textContent = c.sent ? 'تنبيه: هذه المسابقة أُرسلت من قبل (' + c.sent.at + '). الإرسال مرة ثانية سيصل للكباتن مرة ثانية.' : '';
-    $('dlgMsg').textContent = ''; $('dlgMsg').className = 'dmsg'; $('dlgYes').disabled = true; $('dlgYes').textContent = 'نعم، أنا متأكد، أرسل'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إلغاء'; $('modal').hidden = false;
+    $('dlgMsg').textContent = ''; $('dlgMsg').className = 'dmsg'; $('dlgYes').disabled = true; $('dlgYes').textContent = 'نعم، أنا متأكد، أرسل'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إلغاء'; $('modal').hidden = false; showPreview(c);
     try {
       var r = await Api.estimate(c); dlg.est = r; $('dlgCount').textContent = 'سيصل الإشعار إلى ' + r.total + ' كابتن تقريباً  ' + byStatusText(r.byStatus); c.steps[2] = true; save(); renderSteps(c);
     } catch (e) {
@@ -485,6 +485,20 @@
     }
     $('dlgWarn').textContent = ($('dlgWarn').textContent ? $('dlgWarn').textContent + '\n' : '') + 'هذا إرسال حقيقي: الإشعار يصل إلى الكباتن ولا يمكن التراجع عنه.';
     dlg.ready = true; syncYes();
+  }
+  // map preview of what this contest covers (circle + heat cells + neighbourhoods); shown at once, cells/areas fill in when loaded
+  function showPreview(c) {
+    try {
+      var el = $('dlgMap'), base = { lat: c.lat, lng: c.lng, km: c.radius, hexes: (hexCache && hexCache.v) || [], areas: [] };
+      var res = window.PKV && PKV.render(el, base); $('dlgMapInfo').textContent = res ? PKV.info(res) : '';
+      (async function () {
+        try {
+          var hx = await getHexes(false); if (!settings.zone) return; var ar = await Api.areas(settings.zone).catch(function () { return []; });
+          if (dlg.c !== c || $('modal').hidden) return;
+          var r2 = PKV.render(el, { lat: c.lat, lng: c.lng, km: c.radius, hexes: hx, areas: ar }); $('dlgMapInfo').textContent = r2 ? PKV.info(r2) : '';
+        } catch (e) { /* the circle alone is still shown */ }
+      })();
+    } catch (e) { /* preview is optional */ }
   }
   function syncYes() { $('dlgYes').disabled = !(dlg.ready && (!dlg.guard.length || $('dlgOver').checked)); }
   $('dlgOver').addEventListener('change', syncYes);
