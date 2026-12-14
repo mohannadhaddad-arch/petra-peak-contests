@@ -166,6 +166,7 @@
       return a.filter(function (z) { return z && z.country && z.city; }).map(function (z) { return { id: z.country + '::' + z.city, name: z.name || z.city, city: z.city }; }); },
     areas: async function (zid) { var j = await call('GET', '/zones'); return window.PKA ? PKA.parse(j, zid) : []; },
     hexagons: async function (zid) { var j = await call('GET', '/zones/' + zid + '/hexagons/demand'); return ((j && j.data && j.data.hexagons) || []).filter(function (h) { return h && h.boundary && h.boundary.coordinates && h.boundary.coordinates[0]; }); },
+    groupSize: async function (name) { var g = await Api.findGroup(name); if (!g || !g.id) return null; var j = await call('GET', '/groups/' + encodeURIComponent(g.id) + '/users', { params: { page: 1, perPage: 1 } }); var d = (j && j.data && j.data.data) || {}; return Number(d.total) || 0; },
     findGroup: async function (name) { var j = await call('GET', '/groups', { params: { name: name, target: 'drivers', perPage: 20 } }); var a = (j && j.data && j.data.data) || []; return a.filter(function (x) { return x && x.name === name; })[0] || null; },
     ensureGroup: async function (name) {
       var g = await Api.findGroup(name); if (g) return g;
@@ -591,11 +592,18 @@
     });
   }
   $('expCompX').addEventListener('click', function () { PKR.pick(); });
-  $('logList').addEventListener('click', function (e) {
+
+  // Before deleting a contest the log shows as NOT sent: ask the admin system whether its group already has captains (= it was really sent).
+  async function delWarning(c) {
+    if (!c || c.sent || !c.group) return '';
+    try { var n = await Api.groupSize(c.group); if (n > 0) return '⚠ تنبيه: قروب «' + c.group + '» في لوحة الإدارة فيه ' + n + ' كابتن، أي أن هذه المسابقة أُرسلت على الأرجح فعلاً حتى لو ظهرت هنا «غير مُرسلة».\nإن حذفتها لن تظهر نتائجها ولن يُحسب تعويضها من هنا.\n\n'; } catch (e) { /* no admin session: no check */ }
+    return '';
+  }
+  $('logList').addEventListener('click', async function (e) {
     var b = e.target.closest('button'); if (!b) return; var id = b.closest('.item').dataset.id;
     if (b.dataset.act === 'res') { PKR.open(id); return; }
     if (b.dataset.act === 'open') { state.active = id; save(); renderAll(); showView('contest'); }
-    if (b.dataset.act === 'del' && confirm('حذف هذه المسابقة من السجل؟ (لا يؤثر على لوحة الإدارة)')) { state.contests = state.contests.filter(function (c) { return c.id !== id; }); if (state.active === id) state.active = state.contests.length ? state.contests[0].id : null; save(); renderAll(); }
+    if (b.dataset.act === 'del' && confirm((await delWarning(state.contests.filter(function (c) { return c.id === id; })[0])) + 'حذف هذه المسابقة من السجل؟ (لا يؤثر على لوحة الإدارة)')) { state.contests = state.contests.filter(function (c) { return c.id !== id; }); if (state.active === id) state.active = state.contests.length ? state.contests[0].id : null; save(); renderAll(); }
   });
 
   // ---------- map ----------
