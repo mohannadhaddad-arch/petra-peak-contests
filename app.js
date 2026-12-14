@@ -504,22 +504,46 @@
   function syncYes() { $('dlgYes').disabled = !(dlg.ready && (!dlg.guard.length || $('dlgOver').checked)); }
   $('dlgOver').addEventListener('change', syncYes);
   $('dlgNo').addEventListener('click', function () { if (!busy) $('modal').hidden = true; });
+
+  // ---- connection drops while sending ("Failed to fetch") ----
+  // Before the POST: harmless steps are retried. During the POST: it is never repeated by itself; the admin system is asked (read-only) whether the campaign was created anyway.
+  function netErr(e) { return !!e && !e.status && !e.code && (e instanceof TypeError || /failed to fetch|load failed|networkerror|network request/i.test(String(e.message || ''))); }
+  async function retryNet(fn) { var d = [1500, 3000]; for (var i = 0; ; i++) { try { return await fn(); } catch (e) { if (!netErr(e) || i >= d.length) throw e; await new Promise(function (r) { setTimeout(r, d[i]); }); } } }
+  async function sendChecked(doSend, group, sentAt) {
+    try { return await doSend(); } catch (e) {
+      if (!netErr(e)) throw e;
+      var seen = false;
+      for (var i = 0; i < 4; i++) {
+        await new Promise(function (r) { setTimeout(r, 3000); });
+        try { var L = await Api.last(); seen = true; if (L && L.groupName === group && L.generatedAt && new Date(L.generatedAt).getTime() >= sentAt - 60000) return { recovered: true }; } catch (e2) { /* still offline */ }
+      }
+      e.verified = seen ? 'notsent' : 'unknown'; throw e;
+    }
+  }
+  function sendFailText(e, posted) {
+    if (netErr(e)) {
+      if (!posted) return 'انقطع الاتصال قبل بدء الإرسال، ولم يُرسل شيء. تأكد من الإنترنت ثم أعد المحاولة.';
+      if (e.verified === 'notsent') return 'لم تُرسل: انقطع الاتصال ولم يصل الطلب إلى لوحة الإدارة (تأكدت أنه لا توجد حملة جديدة). أعد المحاولة بعد التأكد من الإنترنت.';
+      return 'انقطع الاتصال أثناء الإرسال ولم أستطع التأكد إن وصل الطلب. افتح لوحة الإدارة وتحقق من (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.';
+    }
+    return 'فشل الإرسال: ' + errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.';
+  }
   $('dlgYes').addEventListener('click', async function () {
-    var c = dlg.c; if (!c || busy) return; dlg.ready = false; busy = true; $('dlgYes').disabled = true; $('dlgNo').disabled = true; $('dlgYes').textContent = 'جارٍ الإرسال…';
+    var c = dlg.c; if (!c || busy) return; var posted = false; dlg.ready = false; busy = true; $('dlgYes').disabled = true; $('dlgNo').disabled = true; $('dlgYes').textContent = 'جارٍ الإرسال…';
     var msg = $('dlgMsg'); msg.className = 'dmsg'; msg.textContent = 'جارٍ إنشاء القروب أو البحث عنه…';
     try {
-      var g = await Api.ensureGroup(c.group); c.steps[1] = true; save(); renderSteps(c); msg.textContent = 'جارٍ إرسال المسابقة…';
+      var g = await retryNet(function () { return Api.ensureGroup(c.group); }); c.steps[1] = true; save(); renderSteps(c); msg.textContent = 'جارٍ إرسال المسابقة…';
       var before = null;
       try { var hxb = await getHexes(true); before = PKI.aggregate(hxb, { lat: +c.lat, lng: +c.lng }, +c.radius || 2); before.ts = Date.now(); } catch (e2) { before = null; }
       var q = QUICK[c.quick], sentAt = Date.now(), t = texts(c, sentAt);
       var payload = { point: { lat: +c.lat, lng: +c.lng }, address: c.area, radius: Number(c.radius), groupId: g.id, groupName: g.name, statuses: statusesOf(c), recencySeconds: 900, maxDrivers: 5000,
         notification: { title: t.title, description: t.body, titleArabic: t.title, descriptionArabic: t.body } };
       if (q) payload.expiryMinutes = q;
-      await Api.send(payload, { confirmed: true });
+      posted = true; await sendChecked(function () { return Api.send(payload, { confirmed: true }); }, c.group, sentAt);
       c.sent = { at: stamp(new Date()), ts: sentAt, total: dlg.est ? dlg.est.total : null, groupId: g.id, before: before }; c.steps[3] = true; save(); renderAll();
       msg.className = 'dmsg ok'; msg.textContent = 'تم بدء المسابقة. الكباتن يُضافون إلى القروب ويصلهم الإشعار الآن.'; $('dlgYes').textContent = 'تم'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إغلاق'; pollLast(c);
     } catch (e) {
-      msg.className = 'dmsg err'; msg.textContent = 'فشل الإرسال: ' + errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.'; $('dlgNo').disabled = false; $('dlgNo').textContent = 'إغلاق';
+      msg.className = 'dmsg err'; msg.textContent = sendFailText(e, posted); $('dlgNo').disabled = false; $('dlgNo').textContent = 'إغلاق';
     } finally { busy = false; }
   });
   function pollLast(c) {
