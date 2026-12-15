@@ -27,9 +27,17 @@
     return st;
   }
 
+  // pinned notification texts: 5 slots, each {t,b,u} (title, body, updated); per slot the newest copy wins, an empty slot (null) never beats a filled one
+  var PIN_N = 5;
+  function mergePins(pa, pb) {
+    var out = [];
+    for (var i = 0; i < PIN_N; i++) { var x = (pa || [])[i] || null, y = (pb || [])[i] || null; out.push(!x ? y : !y ? x : ((y.u || 0) > (x.u || 0) ? y : x)); }
+    return out;
+  }
+
   function mergeStates(a, b) {
     b = b || {}; a = a || {};
-    var out = { nextGroup: Math.max(a.nextGroup || 1, b.nextGroup || 1), places: [], contests: [], tomb: {} };
+    var out = { nextGroup: Math.max(a.nextGroup || 1, b.nextGroup || 1), places: [], contests: [], tomb: {}, pins: mergePins(a.pins, b.pins) };
     var tomb = {};
     [a.tomb || {}, b.tomb || {}].forEach(function (t) { Object.keys(t).forEach(function (k) { tomb[k] = Math.max(tomb[k] || 0, t[k]); }); });
     function pick(la, lb, keyf) {
@@ -77,12 +85,12 @@
     }
     return cs;
   }
-  function payloadOf(st) { return { nextGroup: st.nextGroup || 1, places: st.places || [], contests: slimContests(st.contests || []), tomb: st.tomb || {} }; }
+  function payloadOf(st) { return { nextGroup: st.nextGroup || 1, places: st.places || [], contests: slimContests(st.contests || []), tomb: st.tomb || {}, pins: mergePins(st.pins, null) }; }
   function sigData(p) {
     var places = (p.places || []).slice().sort(function (x, y) { return x.name < y.name ? -1 : 1; });
     var contests = (p.contests || []).slice().sort(function (x, y) { return x.id < y.id ? -1 : 1; });
     var tk = Object.keys(p.tomb || {}).sort(); var tomb = tk.map(function (k) { return [k, p.tomb[k]]; });
-    return JSON.stringify([p.nextGroup || 1, places, contests, tomb]);
+    return JSON.stringify([p.nextGroup || 1, places, contests, tomb, p.pins || []]);
   }
 
   // opts: getCfg() -> {url,key}; getLocal() -> state; setLocal(merged) -> applies it; onStatus({state,msg,ts})
@@ -126,5 +134,5 @@
   }
 
   function nsName(x) { var n = String(x || '').toLowerCase().replace(/[^a-z0-9_\-]/g, '').slice(0, 20); return n || 'default'; }   // who the devices belong to: one private store per name
-  g.PKSync = { nsName: nsName, stampState: stampState, snapshotOf: snapshotOf, mergeStates: mergeStates, payloadOf: payloadOf, sigData: sigData, create: create };
+  g.PKSync = { nsName: nsName, stampState: stampState, snapshotOf: snapshotOf, mergeStates: mergeStates, mergePins: mergePins, payloadOf: payloadOf, sigData: sigData, create: create };
 })(typeof self !== 'undefined' ? self : window);

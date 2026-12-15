@@ -4,7 +4,16 @@
 // for spelling / typing mistakes before it can be sent (a built-in checker + the browser's own spell check), then shown again in the confirm dialog.
 (function (g) {
   'use strict';
-  var GROUP = 'Notification', ADDRESS = 'عمان', LIM = { title: 65, body: 240 }, LOGK = 'pk_notify_log', IGNK = 'pk_notify_ignore';
+  var GROUP = 'Notification', ADDRESS = 'عمان', LIM = { title: 65, body: 240 }, LOGK = 'pk_notify_log', PIN_N = 5, IGNK = 'pk_notify_ignore';
+
+  // five pinned texts: always visible, synced between PC and phone, never part of the (trimmed) send log. Slots never saved fall back to these.
+  var PIN_DEFAULTS = [
+    { t: "🔥 الذروة الصباحية بدأت", b: "كل المكافآت في رحلة واحدة ذروة + مسابقات صباحية + مسابقات المناطق + مسابقة الضمان + تعويض المسافات البعيدة، كلها في رحلة وحدة 🚗 📍 الجبيهة • تلاع العلي • الجامعة • خلدا 💙" },
+    { t: "🚗 توجد رحلات قريبة منك!", b: "ابقَ متاحاً لاستقبال الرحلات في منطقتك، واغتنم فرصة الذروة الصباحية لزيادة عدد رحلاتك وأرباحك. 🌅" },
+    { t: "لا تفوّتوا فرصة الذروة الصباحية! 🚗", b: "توجّهوا إلى المناطق الحيوية: 📍 الجبيهة 📍 دوار المدينة الرياضية 📍 تلاع العلي كونوا بالقرب من مناطق الطلب لزيادة فرص استقبال الرحلات وتحقيق دخل أفضل." },
+    { t: "🚗 توجد رحلات قريبة منك!", b: "ابقَ متاحاً لاستقبال الرحلات في منطقتك، واغتنم فرصة الذروة المسائية لزيادة عدد رحلاتك وأرباحك." },
+    null
+  ];
 
   // ---------- text checks (pure, tested in node) ----------
   var AR_FIX = {
@@ -94,10 +103,11 @@
     '#ntMap{height:340px;border:1px solid #D5DEF3;border-radius:14px;margin:8px 0;overflow:hidden;background:#EEF1F7}.ntIss{margin:6px 0;display:grid;gap:5px}.ntIss div{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;padding:5px 8px;border-radius:8px}' +
     '.ntIss .err{background:#FBE0E3;color:#8c0b17;font-weight:700}.ntIss .warn{background:#FFF3DC;color:#7a4b00}.ntIss .ok{background:#DFF3DF;color:#14631a;font-weight:700}.ntIss button{border:1px solid currentColor;background:#fff;border-radius:7px;padding:2px 9px;font:inherit;font-size:12px;cursor:pointer;color:inherit}' +
     '.ntPrev{border:2px solid #043CA1;border-radius:10px;padding:8px 10px;margin:6px 0;background:#F7FAFF;white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.6}.ntPrev small{display:block;color:#464555;font-size:11px;margin-bottom:2px}' +
-    '.ntChips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.ntChips button{border:1px solid #D5DEF3;background:#fff;border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer}.ntLog{display:grid;gap:6px;margin-top:6px}.ntLog div{border:1px solid #E3E2E9;border-radius:9px;padding:6px 8px;font-size:12px}';
+    '.ntPins{display:grid;gap:8px}.ntPins .pn{border:2px solid #043CA1;border-radius:12px;padding:8px 10px;background:#F7FAFF}.ntPins .pn.empty{border:2px dashed #B8C4E0;background:#fff}.ntPins .pn b{display:block}.ntPins .pn .tx{white-space:pre-wrap;word-break:break-word;font-size:13px;margin:3px 0 6px}.ntPins .pn .ab{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.ntPins .pn .no{font-size:11px;color:#464555;margin-inline-end:auto}.ntChips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.ntChips button{border:1px solid #D5DEF3;background:#fff;border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;cursor:pointer}.ntLog{display:grid;gap:6px;margin-top:6px}.ntLog div{border:1px solid #E3E2E9;border-radius:9px;padding:6px 8px;font-size:12px}';
 
   function build() {
     root.innerHTML = '<style>' + CSS + '</style>' +
+      '<div class="card"><h2>📌 نصوص مثبّتة (٥)</h2><div class="hint block">نصوص جاهزة تبقى دائماً هنا ولا تختفي من السجل، وتظهر على الكمبيوتر والهاتف معاً. «استخدم» يملأ العنوان والنص أدناه، و«احفظ هنا» يحفظ ما كتبته الآن في هذه الخانة.</div><div id="ntPins" class="ntPins"></div></div>' +
       '<div class="card"><h2>إرسال إشعار فقط (بدون مسابقة)</h2>' +
       '<div class="hint block">١) اضغط على الخريطة أو اسحب الدبوس لتحديد النقطة (الدبوس يتحرك بحرية) · ٢) حدّد نصف القطر · ٣) اكتب العنوان والنص مرة واحدة (يُملأ الحقلان الإنجليزي والعربي تلقائياً) · ٤) راجع التدقيق ثم أرسل. القروب دائماً <b>Notification</b> والعنوان <b>عمان</b>.</div>' +
       '<div id="ntChips" class="ntChips"></div>' +
@@ -129,11 +139,12 @@
     $('ntNo').addEventListener('click', function () { if (!busy) $('ntModal').hidden = true; });
     $('ntYes').addEventListener('click', doSend);
     $('ntAllX').addEventListener('click', function () { exportX(null); });
-    $('ntLog').addEventListener('click', function (e) { var xb = e.target.closest('button[data-x]'); if (xb) { exportX(+xb.dataset.x); return; } var b = e.target.closest('button[data-i]'); if (!b) return; var x = logList()[+b.dataset.i]; if (x) { $('ntTitle').value = x.title; $('ntBody').value = x.body; refresh(); env.toast('تم تحميل النص'); } });
+    $('ntPins').addEventListener('click', onPin);
+    $('ntLog').addEventListener('click', function (e) { var pb = e.target.closest('button[data-pin]'); if (pb) { pinFromLog(+pb.dataset.pin); return; } var xb = e.target.closest('button[data-x]'); if (xb) { exportX(+xb.dataset.x); return; } var b = e.target.closest('button[data-i]'); if (!b) return; var x = logList()[+b.dataset.i]; if (x) { $('ntTitle').value = x.title; $('ntBody').value = x.body; refresh(); env.toast('تم تحميل النص'); } });
     var pl = (env.places && env.places()) || [];
     $('ntChips').innerHTML = pl.filter(function (p) { return p.lat != null && p.lng != null; }).map(function (p, i) { return '<button type="button" data-i="' + i + '">' + esc(p.name) + '</button>'; }).join('');
     $('ntChips').addEventListener('click', function (e) { var b = e.target.closest('button[data-i]'); if (!b) return; var p = pl.filter(function (q) { return q.lat != null && q.lng != null; })[+b.dataset.i]; if (p) { setPt(+p.lat, +p.lng, true); } });
-    renderLog(); refresh(); try { if (env.logChanged) env.logChanged(logList()); } catch (e) {}
+    renderPins(); renderLog(); refresh(); try { if (env.logChanged) env.logChanged(logList()); } catch (e) {}
   }
 
   // ---------- map ----------
@@ -306,12 +317,45 @@
       }).catch(function () { if (tries < 12) setTimeout(tick, 15000); });
     })();
   }
+  // ---------- pinned texts ----------
+  function pinAt(i) { var a = (env.pins && env.pins()) || [], s = a[i]; if (s) return (s.t || s.b) ? s : null; return PIN_DEFAULTS[i] || null; }   // a cleared slot ({t:'',b:''}) stays empty
+  function renderPins() {
+    var box = $('ntPins'); if (!box || !env) return;
+    var h = '';
+    for (var i = 0; i < PIN_N; i++) {
+      var s = pinAt(i), n = '<span class="no">' + (i + 1) + '</span>';
+      h += s ? '<div class="pn"><b>' + esc(s.t) + '</b><div class="tx">' + esc(s.b) + '</div><div class="ab">' + n + '<button class="btn small cta" type="button" data-use="' + i + '">استخدم</button><button class="btn small" type="button" data-save="' + i + '">استبدل بالنص الحالي</button><button class="btn small" type="button" data-clr="' + i + '">مسح</button></div></div>'
+        : '<div class="pn empty"><div class="tx hint">خانة فارغة</div><div class="ab">' + n + '<button class="btn small" type="button" data-save="' + i + '">احفظ هنا النص الحالي</button></div></div>';
+    }
+    box.innerHTML = h;
+  }
+  function setPin(i, t, b) {
+    var a = ((env.pins && env.pins()) || []).slice(); while (a.length < PIN_N) a.push(null);
+    a[i] = { t: t, b: b, u: Date.now() }; env.setPins(a); renderPins();
+  }
+  function onPin(e) {
+    var bt = e.target.closest('button'); if (!bt) return;
+    if (bt.dataset.use != null) { var s = pinAt(+bt.dataset.use); if (s) { $('ntTitle').value = s.t; $('ntBody').value = s.b; refresh(); env.toast('تم تحميل النص المثبّت'); try { $('ntTitle').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (x) {} } return; }
+    if (bt.dataset.save != null) {
+      var i = +bt.dataset.save, t = clean($('ntTitle').value), b = clean($('ntBody').value);
+      if (!t || !b) { env.toast('اكتب العنوان والنص أولاً في الحقلين أدناه'); return; }
+      if (pinAt(i) && !confirm('استبدال النص المثبّت رقم ' + (i + 1) + ' بالنص الحالي؟')) return;
+      setPin(i, t, b); env.toast('تم التثبيت في الخانة ' + (i + 1)); return;
+    }
+    if (bt.dataset.clr != null) { var j = +bt.dataset.clr; if (confirm('مسح النص المثبّت رقم ' + (j + 1) + '؟')) { setPin(j, '', ''); } }
+  }
+  function pinFromLog(i) {
+    var x = logList()[i]; if (!x) return;
+    for (var k = 0; k < PIN_N; k++) if (!pinAt(k)) { setPin(k, x.title, x.body); env.toast('تم التثبيت في الخانة ' + (k + 1)); return; }
+    env.toast('الخانات الخمس ممتلئة، امسح واحدة أو استبدلها من قسم المثبّتة');
+  }
+
   function renderLog() {
-    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span> <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button> <button class="btn small" type="button" data-x="' + i + '">تقرير Excel</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
+    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span> <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button> <button class="btn small" type="button" data-x="' + i + '">تقرير Excel</button> <button class="btn small" type="button" data-pin="' + i + '">📌 ثبّت</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
   }
 
   // env: { root, toast, errMsg, findGroup(name), estimate(p), send(payload), last?(), search?(q), geocode?(placeId), places?() }
   function init(e) { env = e; root = e.root; build(); }
   function show() { ensureMap(); if (map) setTimeout(function () { map.invalidateSize(); if (pt) draw(false); }, 60); }
-  g.PKN = { init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS, reportRows: reportRows };
+  g.PKN = { renderPins: renderPins, pinAt: pinAt, PIN_DEFAULTS: PIN_DEFAULTS, init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS, reportRows: reportRows };
 })(typeof self !== 'undefined' ? self : window);

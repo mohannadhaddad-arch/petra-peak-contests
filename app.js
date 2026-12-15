@@ -911,10 +911,10 @@
     },
     getLocal: async function () { return state; },
     setLocal: async function (m) {
-      state.places = m.places; state.contests = m.contests; state.tomb = m.tomb; state.nextGroup = m.nextGroup;
+      state.places = m.places; state.contests = m.contests; state.tomb = m.tomb; state.nextGroup = m.nextGroup; state.pins = m.pins;
       if (!state.contests.some(function (c) { return c.id === state.active; })) state.active = state.contests.length ? state.contests[0].id : null;
       state._snap = PKSync.snapshotOf(state); LS.set(KEYS.state, state);
-      $('nextGroup').value = state.nextGroup; renderAll(); updateMini(); drawMarkers();
+      $('nextGroup').value = state.nextGroup; renderAll(); updateMini(); drawMarkers(); if (window.PKN && PKN.renderPins) PKN.renderPins();
     },
     onStatus: function (s) { LS.set(SYNC_ST, s); renderSyncStatus(s); }
   });
@@ -983,7 +983,7 @@
   } catch (e) {}
   $('nextGroup').value = state.nextGroup; $('prefix').value = state.prefix || 'Group'; $('minScore').value = String(settings.minScore); $('sound').checked = !!settings.sound; $('wake').checked = false;
   bindLimits(); renderSession(); renderAll(); updateMini();
-  PKN.init({ previewData: async function () { var hx = await getHexes(false), ar = settings.zone ? await Api.areas(settings.zone).catch(function () { return []; }) : []; return { hexes: hx, areas: ar }; }, root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, logChanged: function () { setTimeout(function () { teamer.syncNow(); }, 800); }, last: function () { return Api.last(); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
+  PKN.init({ pins: function () { return state.pins || []; }, setPins: function (a) { state.pins = a; save(); }, previewData: async function () { var hx = await getHexes(false), ar = settings.zone ? await Api.areas(settings.zone).catch(function () { return []; }) : []; return { hexes: hx, areas: ar }; }, root: $('v-notify'), toast: toast, errMsg: errMsg, findGroup: Api.findGroup, estimate: Api.estimate, send: function (p) { return Api.send(p, { confirmed: true }); }, logChanged: function () { setTimeout(function () { teamer.syncNow(); }, 800); }, last: function () { return Api.last(); }, search: Api.search, geocode: Api.geocode, places: function () { return state.places || []; } });
   PKR.init({ busy: function () { return busy; }, zone: function () { return settings.zone || ''; }, getState: function () { return state; }, api: Api, toast: toast, save: function (c) { var f = state.contests.filter(function (x) { return x.id === c.id; })[0]; if (f) { f.res = c.res; f.comp = c.comp; } save(); renderLog(); return Promise.resolve(); } });
   if (!token() && LS.get(KEYS.refresh, null)) refreshSession();
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
