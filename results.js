@@ -193,6 +193,15 @@
       onProgress('البحث عن التعويضات قيد الاعتماد: ' + Math.min(seen, total) + ' / ' + total);
       page++;
     }
+    // the list pages lag behind (a compensation made a minute ago may not be listed yet): ask for the missing ones by id
+    if (env.api.compensationById && !stopReq) {
+      var found = {}; out.forEach(function (o) { found[o.id] = true; });
+      var miss = Object.keys(want).filter(function (id) { return !found[id]; }), k = 0;
+      for (var i = 0; i < miss.length && !stopReq; i++) {
+        await wait(); onProgress('فحص التعويضات التي لم تظهر في القائمة بعد: ' + (++k) + ' / ' + miss.length);
+        try { var one = await withBackoff(function () { return env.api.compensationById(miss[i]); }); if (one && one.state === 'PENDING') out.push(want[miss[i]]); } catch (e) { /* skip: stays unapproved */ }
+      }
+    }
     return { items: out, wanted: n };
   }
   // approves them one by one (rate gated); a trip is marked approved only after the dashboard accepted it

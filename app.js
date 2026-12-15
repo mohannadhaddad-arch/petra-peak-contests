@@ -226,6 +226,7 @@
     var j = await call('GET', '/compensations/', { params: { tripId: String(tripNumber), size: 20 } });
     return ((j && j.data && j.data.compensations) || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount, note: c.note || c.description || c.reason || c.comment || '' }; });
   };
+  Api.compensationById = async function (id) { var j = await call('GET', '/compensations/' + encodeURIComponent(id)), c = (j && j.data) || null; return c ? { id: c.id, state: c.state, amount: c.amount } : null; };
   Api.compensationsList = async function (params) {
     var j = await call('GET', '/compensations/', { params: params }), d = (j && j.data) || {};
     return { total: Number(d.total) || 0, items: (d.compensations || []).map(function (c) { return { id: c.id, external_id: c.external_id, type: c.type, action: c.action, state: c.state, amount: c.amount }; }) };
