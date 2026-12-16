@@ -815,10 +815,11 @@
     if (PKI.recordHist(hist, hx, now)) LS.set('pk_hist_v1', hist);
     if (PKI.recordRecur(recur, hx, now, settings.minScore)) LS.set('pk_recur_v1', recur);
     if (PKI.measureDue(state, hx, now)) { save(); renderLog(); renderSend(); }
+    var nl = LS.get('pk_notify_log', []); if (PKI.measureNotifs(nl, hx, now)) { LS.set('pk_notify_log', nl); if (window.PKN && PKN.reloadLog) PKN.reloadLog(); askSync(); }   // notification impact, automatic
   }
   // measures sent contests 15/30/60 minutes later even when the map page is not the open one
   async function trackTick() {
-    if (!PKI.hasPending(state, Date.now()) || !token()) return;
+    if (!(PKI.hasPending(state, Date.now()) || PKI.hasPendingNotifs(LS.get('pk_notify_log', []), Date.now())) || !token()) return;
     try { var hx = await getHexes(false); recordAll(hx); } catch (e) {}
   }
   setInterval(trackTick, 120000);

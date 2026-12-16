@@ -73,6 +73,58 @@
       return MARKS.some(function (m) { return !af['m' + m] && now <= s.ts + m * 60000 + MARK_WINDOW; });
     });
   }
+  // ---- impact of notification-only sends: same 15/30/60 minute marks, plus a control (all cells OUTSIDE the radius) so the normal drift of the hour is not credited to the notification ----
+  function snap(hexes, pt, rKm) {
+    var inn = [], out = [];
+    (hexes || []).forEach(function (h) { var c = cen(h); if (!c) return; (km(pt, c) <= rKm ? inn : out).push(h); });
+    var a = sumCells(inn), o = sumCells(out); a.ctl = { avail: o.avail, active: o.active, unfulfilled: o.unfulfilled, cells: o.cells };
+    return a;
+  }
+  function measureNotifs(list, hexes, now) {
+    var changed = false;
+    (list || []).forEach(function (x) {
+      if (!x || !x.before || !x.ts || x.lat == null || x.lng == null) return;
+      x.after = x.after || {};
+      MARKS.forEach(function (m) {
+        var k = 'm' + m; if (x.after[k]) return; var due = x.ts + m * 60000; if (now < due || now > due + MARK_WINDOW) return;
+        var a = snap(hexes, { lat: +x.lat, lng: +x.lng }, num(x.radius) || 2); a.ts = now; x.after[k] = a; changed = true;
+      });
+    });
+    return changed;
+  }
+  function hasPendingNotifs(list, now) {
+    return (list || []).some(function (x) {
+      if (!x || !x.before || !x.ts) return false; var af = x.after || {};
+      return MARKS.some(function (m) { return !af['m' + m] && now <= x.ts + m * 60000 + MARK_WINDOW; });
+    });
+  }
+  // two copies of the same log (page / service worker): keep every measured mark from either
+  function mergeNotifImpact(primary, other) {
+    var byId = {}; (other || []).forEach(function (x) { if (x && x.id) byId[x.id] = x; });
+    var changed = false;
+    (primary || []).forEach(function (x) {
+      var y = x && byId[x.id]; if (!y) return;
+      if (!x.before && y.before) { x.before = y.before; changed = true; }
+      if (y.after) { x.after = x.after || {}; Object.keys(y.after).forEach(function (k) { if (!x.after[k]) { x.after[k] = y.after[k]; changed = true; } }); }
+    });
+    return changed;
+  }
+  // inside change in available drivers minus the change outside the radius, in percentage points (null when it cannot be told)
+  function notifEffect(x, mark) {
+    var b = x && x.before, a = x && x.after && x.after[mark]; if (!b || !a) return null;
+    var inB = num(b.avail), inA = num(a.avail), res = { dAvail: inA - inB, dActive: num(a.active) - num(b.active), dUnf: Math.round((num(a.unfulfilled) - num(b.unfulfilled)) * 100), rel: null };
+    if (b.ctl && a.ctl && num(b.ctl.avail) > 0 && inB > 0) res.rel = Math.round(((inA - inB) / inB - (num(a.ctl.avail) - num(b.ctl.avail)) / num(b.ctl.avail)) * 1000) / 10;
+    return res;
+  }
+  function notifText(x) {
+    if (!x || !x.before) return '';
+    var rows = [];
+    MARKS.forEach(function (m) {
+      var e = notifEffect(x, 'm' + m); if (!e) return;
+      rows.push('بعد ' + m + ' د: المتاحون ' + sign(e.dAvail) + ' (' + x.before.avail + '←' + x.after['m' + m].avail + ')' + (e.rel != null ? ' · مقابل باقي المدينة ' + sign(e.rel) + ' نقطة' : ''));
+    });
+    return rows.length ? rows.join(' | ') : 'قياس الأثر: يبدأ بعد 15 دقيقة (تلقائي، لا يحتاج منك شيئاً).';
+  }
   function sign(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n); }
   function impactText(c) {
     var s = c && c.sent; if (!s || !s.before) return '';
@@ -197,6 +249,7 @@
 
   g.PKI = {
     MARKS: MARKS, num: num, km: km, cen: cen, sumCells: sumCells, aggregate: aggregate, level: level, combine: combine,
+    snap: snap, measureNotifs: measureNotifs, hasPendingNotifs: hasPendingNotifs, mergeNotifImpact: mergeNotifImpact, notifEffect: notifEffect, notifText: notifText,
     upliftOf: upliftOf, measureDue: measureDue, hasPending: hasPending, impactText: impactText, amountHint: amountHint, guard: guard,
     recordHist: recordHist, trend: trend, spark: spark, recordRecur: recordRecur, recurring: recurring, insightHTML: insightHTML, localDay: localDay
   };

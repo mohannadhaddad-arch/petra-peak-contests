@@ -35,7 +35,12 @@
   function notifRow(x, owner) {
     var st = (x.st || []).map(function (s) { return ST_NAME[s] || s; }).join(' + ');
     var s = x.sheet || {};
-    return { k: owner + '|' + (x.id || ('n' + Number(x.ts).toString(36))), o: owner, t: x.ts || null, ti: x.title || '', bo: x.body || '', rad: numOrNull(x.radius), st: st, sy: x.stay || '', tot: numOrNull(x.total),
+    var im = null;
+    if (x.before) {
+      var m = function (a) { return a ? [a.avail, a.active, Math.round((a.unfulfilled || 0) * 100), a.cells, a.ctl ? a.ctl.avail : null, a.ctl ? a.ctl.active : null, a.ctl ? Math.round((a.ctl.unfulfilled || 0) * 100) : null] : null; };
+      var af = x.after || {}, o2 = { b: m(x.before) }; ['m15', 'm30', 'm60'].forEach(function (k) { if (af[k]) o2[k] = m(af[k]); }); im = JSON.stringify(o2);
+    }
+    return { k: owner + '|' + (x.id || ('n' + Number(x.ts).toString(36))), o: owner, im: im, t: x.ts || null, ti: x.title || '', bo: x.body || '', rad: numOrNull(x.radius), st: st, sy: x.stay || '', tot: numOrNull(x.total),
       td: numOrNull(s.totalDrivers), ad: numOrNull(s.addedToGroup), nt: numOrNull(s.notified), un: numOrNull(s.unresolved), lat: numOrNull(x.lat), lng: numOrNull(x.lng) };
   }
   function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h >>> 0); }

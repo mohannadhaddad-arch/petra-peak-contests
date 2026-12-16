@@ -259,11 +259,12 @@
       // re-check the final text (it was verified before the dialog, but the fields could have changed)
       var title = clean($('ntTitle').value), body = clean($('ntBody').value);
       if (title !== dlg.title || body !== dlg.body) throw new Error('تغيّر النص أثناء التأكيد. أغلق النافذة وراجعه من جديد.');
+      var before = null; try { if (env.previewData && g.PKI) { var pv = await env.previewData(); if (pv && pv.hexes && pv.hexes.length) { before = g.PKI.snap(pv.hexes, { lat: pt.lat, lng: pt.lng }, radius() || 2); before.ts = Date.now(); } } } catch (e0) { before = null; }   // for the automatic impact measurement
       var gp = await env.findGroup(GROUP); if (!gp) throw new Error('لم أجد قروب باسم «' + GROUP + '» في لوحة الإدارة (يجب أن يكون موجوداً مسبقاً).');
       msg.textContent = 'جارٍ إرسال الإشعار…';
       var payload = payloadFor({ lat: pt.lat, lng: pt.lng, radius: radius(), group: { id: gp.id, name: gp.name }, statuses: statuses(), title: title, body: body, stay: STAY[$('ntStay').value] });
       await env.send(payload);
-      var l = logList(), ent = { id: 'n' + Date.now().toString(36), ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null, bs: dlg.est ? dlg.est.byStatus || null : null, st: statuses(), stay: $('ntStay').value }; l.unshift(ent); saveLog(l.slice(0, 100)); renderLog(); watchSheet(ent.id, ent.ts);
+      var l = logList(), ent = { id: 'n' + Date.now().toString(36), ts: Date.now(), title: title, body: body, lat: pt.lat, lng: pt.lng, radius: radius(), total: dlg.est ? dlg.est.total : null, bs: dlg.est ? dlg.est.byStatus || null : null, st: statuses(), stay: $('ntStay').value }; if (before) ent.before = before; l.unshift(ent); saveLog(l.slice(0, 100)); renderLog(); watchSheet(ent.id, ent.ts);
       msg.className = 'dmsg ok'; msg.textContent = 'تم إرسال الإشعار.'; $('ntYes').textContent = 'تم'; $('ntNo').textContent = 'إغلاق'; $('ntOk').disabled = true;
     } catch (e) {
       msg.className = 'dmsg err'; msg.textContent = 'فشل الإرسال: ' + env.errMsg(e) + '\nتأكد من لوحة الإدارة (Last campaign sheet) قبل إعادة المحاولة حتى لا يصل الإشعار مرتين.'; $('ntYes').textContent = 'نعم، أرسل الإشعار';
@@ -350,12 +351,16 @@
     env.toast('الخانات الخمس ممتلئة، امسح واحدة أو استبدلها من قسم المثبّتة');
   }
 
+  // measurements made elsewhere (the extension's background, another tab) are copied into this copy of the log
+  function mergeImpact(other) {
+    if (!g.PKI || !other) return; var l = logList(); if (g.PKI.mergeNotifImpact(l, other)) { ls(LOGK, l); if ($('ntLog')) renderLog(); }
+  }
   function renderLog() {
-    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span> <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button> <button class="btn small" type="button" data-x="' + i + '">تقرير Excel</button> <button class="btn small" type="button" data-pin="' + i + '">📌 ثبّت</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
+    var l = logList(); $('ntLog').innerHTML = l.length ? l.slice(0, 8).map(function (x, i) { return '<div><b>' + esc(x.title) + '</b><br>' + esc(x.body) + '<br><span class="hint">' + stamp(x.ts) + ' · ' + (x.total != null ? x.total + ' كابتن · ' : '') + x.radius + ' كم</span>' + (x.before && g.PKI ? '<br><span class="hint" style="color:#14631a">' + esc(g.PKI.notifText(x)) + '</span>' : '') + ' <button class="btn small" type="button" data-i="' + i + '">استخدم النص</button> <button class="btn small" type="button" data-x="' + i + '">تقرير Excel</button> <button class="btn small" type="button" data-pin="' + i + '">📌 ثبّت</button></div>'; }).join('') : '<div class="hint">لا إشعارات بعد.</div>';
   }
 
   // env: { root, toast, errMsg, findGroup(name), estimate(p), send(payload), last?(), search?(q), geocode?(placeId), places?() }
   function init(e) { env = e; root = e.root; build(); }
   function show() { ensureMap(); if (map) setTimeout(function () { map.invalidateSize(); if (pt) draw(false); }, 60); }
-  g.PKN = { renderPins: renderPins, pinAt: pinAt, PIN_DEFAULTS: PIN_DEFAULTS, init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS, reportRows: reportRows };
+  g.PKN = { mergeImpact: mergeImpact, reloadLog: function () { if ($('ntLog')) renderLog(); }, renderPins: renderPins, pinAt: pinAt, PIN_DEFAULTS: PIN_DEFAULTS, init: init, show: show, setPoint: setPt, check: check, autoFix: autoFix, clean: clean, payloadFor: payloadFor, wordFix: wordFix, GROUP: GROUP, ADDRESS: ADDRESS, reportRows: reportRows };
 })(typeof self !== 'undefined' ? self : window);
