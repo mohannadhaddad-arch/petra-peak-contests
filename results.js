@@ -112,13 +112,17 @@
     onProgress('جارٍ جلب أعضاء القروب…');
     var users = await api.groupUsers(gid), list = [], nt = [], failed = 0, done = 0, wait = gate(RATE.scan);
     var fromIso = new Date(win.from).toISOString(), toIso = new Date(win.to).toISOString();
-    await pool(users, WORKERS.scan, async function (u) {
+    var bad = [];
+    async function scanOne(u, last) {
       try {
         await wait(); var trips = await withBackoff(function () { return api.driverTrips(u.ext, fromIso, toIso); }), q = qualify(c, trips, win.from, win.to);
         if (!q.length) nt.push([u.phone || '', u.ext || '', u.name || '', u.id || '', '']); else list.push({ u: q[0].driverId || u.id, p: u.phone, e: u.ext || '', t: q.map(function (t) { return t.number; }), tm: q.map(function (t) { return new Date(t.createdAt).getTime(); }) });
-      } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; failed++; }
+      } catch (e) { if (e && e.code === 'NO_TOKEN') throw e; if (last) failed++; else { bad.push(u); return; } }
       done++; if (done % 20 === 0 || done === users.length) onProgress('فحص رحلات الكباتن: ' + done + ' / ' + users.length + etaText(users.length - done, RATE.scan));
-    });
+    }
+    await pool(users, WORKERS.scan, function (u) { return scanOne(u, false); });
+    // the few that failed (a hiccup or the rate limit) get a second, slower try before they are counted as «تعذّر فحصهم»
+    if (bad.length) { onProgress('إعادة فحص ' + bad.length + ' كابتن تعذّر فحصهم…'); await new Promise(function (r) { setTimeout(r, 4000); }); await pool(bad, 1, function (u) { return scanOne(u, true); }); }
     list.sort(function (a, b) { return b.t.length - a.t.length; });
     var res = summarize(users.length, list, win, mode); res.failed = failed; res.noTrips = nt.length; if (nt.length <= 3000) res.nt = nt;
     if (c.res && c.res.amt) res.amt = c.res.amt; // keep the amount already typed
@@ -348,7 +352,7 @@
       $('resAgain').checked = false; applyPlan();
       await env.save(cur); renderStats();
     } catch (e) { prog.className = 'dmsg err'; prog.textContent = 'تعذّر التجهيز: ' + ((e && e.code === 'NO_TOKEN') ? 'سجّل الدخول للوحة الإدارة أولاً.' : (e && e.message) || e); }
-    finally { running = false; $('resRun').disabled = false; renderTotal(); }
+    finally { running = false; $('resRun').disabled = false; renderTotal(); if (cur && $('resModal') && !$('resModal').hidden) renderStats(); }
   }
   // builds the confirmation from the plan; the red option adds the trips that already have a compensation (never this contest's own)
   function applyPlan() {
@@ -426,7 +430,7 @@
       var res = await computeResults(cur, $('resMode').value, function (t) { prog.textContent = t; });
       cur.res = res; await env.save(cur); prog.textContent = ''; renderStats();
     } catch (e) { prog.className = 'dmsg err'; prog.textContent = 'تعذّر الحساب: ' + ((e && e.code === 'NO_TOKEN') ? 'سجّل الدخول للوحة الإدارة أولاً.' : (e && e.message) || e); }
-    finally { running = false; $('resRun').disabled = false; }
+    finally { running = false; $('resRun').disabled = false; if (cur && $('resModal') && !$('resModal').hidden) renderStats(); }   // renderStats ran while still 'running': re-enable the impact / compensation buttons
   }
 
   // ---------- printable report ----------
