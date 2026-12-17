@@ -172,6 +172,11 @@
         c.comp.done[it.n] = { at: Date.now(), id: r && r.id || null, dup: !!(r && r.is_duplicate), amount: p.amount }; if (it.again) c.comp.done[it.n].again = true; if (r && r.is_duplicate) dups++; c.comp.total = Math.round(((c.comp.total || 0) + p.amount) * 1000) / 1000; c.comp.last = { amount: p.amount, at: Date.now() };
         ok++; streak = 0; saveQ = saveQ.then(function () { return env.save(c); }).catch(function () {});
       } catch (e) {
+        var done2 = false;   // a gateway error (502...) can arrive after the dashboard already approved it: ask by id before counting a failure
+        if (e && (!e.status || e.status >= 500) && e.code !== 'NO_TOKEN' && env.api.compensationById) {
+          try { var cn = await withBackoff(function () { return env.api.compensationById(it.id); }); if (cn && cn.state === 'APPROVED') { it.c.comp.done[it.trip].approvedAt = Date.now(); ok++; streak = 0; done2 = true; saveQ = saveQ.then(function () { return env.save(it.c); }).catch(function () {}); } } catch (e3) { /* unknown: stays a failure */ }
+        }
+        if (done2) { n++; onProgress(ok, fail, n, items.length); return; }
         fail++; streak++; errs.push(String((e && e.message) || e).slice(0, 120));
         if (streak >= 3 || (e && e.code === 'NO_TOKEN')) halt = true;
       }
@@ -203,7 +208,7 @@
       var miss = Object.keys(want).filter(function (id) { return !found[id]; }), k = 0;
       for (var i = 0; i < miss.length && !stopReq; i++) {
         await wait(); onProgress('فحص التعويضات التي لم تظهر في القائمة بعد: ' + (++k) + ' / ' + miss.length);
-        try { var one = await withBackoff(function () { return env.api.compensationById(miss[i]); }); if (one && one.state === 'PENDING') out.push(want[miss[i]]); } catch (e) { /* skip: stays unapproved */ }
+        try { var one = await withBackoff(function () { return env.api.compensationById(miss[i]); }); if (one && one.state === 'PENDING') out.push(want[miss[i]]); else if (one && one.state === 'APPROVED') { var wi = want[miss[i]]; wi.c.comp.done[wi.trip].approvedAt = Date.now(); try { await env.save(wi.c); } catch (e4) {} } } catch (e) { /* skip: stays unapproved */ }
       }
     }
     return { items: out, wanted: n };
